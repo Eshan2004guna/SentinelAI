@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SentinelAI.Core/SentinelAI.Core.csproj" />
+    <Project Path="src/SentinelAI.Desktop/SentinelAI.Desktop.csproj" />
+    <Project Path="src/SentinelAI.Infrastructure/SentinelAI.Infrastructure.csproj" />
+    <Project Path="src/SentinelAI.Security/SentinelAI.Security.csproj" />
+  </Folder>
+</Solution>
