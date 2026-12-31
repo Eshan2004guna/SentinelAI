@@ -22,6 +22,8 @@ public partial class MainWindow : Window
 {
     private const int HistoryLimit = 30;
     private readonly FileInventoryScanner _fileScanner = new();
+    private readonly WindowsDefenderReader _defenderReader = new();
+    private CancellationTokenSource? _defenderCancellation;
     private readonly List<ScanHistoryRow> _scanHistory = new();
     private CancellationTokenSource? _scanCancellation;
     private long _scanGeneration;
@@ -62,6 +64,7 @@ public partial class MainWindow : Window
         _timer.Tick -= Timer_Tick;
         _shutdown.Cancel();
         _scanCancellation?.Cancel();
+        _defenderCancellation?.Cancel();
         if (!_sampling) _shutdown.Dispose();
     }
 
@@ -74,6 +77,7 @@ public partial class MainWindow : Window
     }
 
     private void OpenScan_Click(object sender, RoutedEventArgs e) => SelectPage("Scan center");
+    private void OpenThreat_Click(object sender, RoutedEventArgs e) => SelectPage("Threat center");
     private void OpenHealth_Click(object sender, RoutedEventArgs e) => SelectPage("Device health");
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await SampleAsync();
 
@@ -107,7 +111,7 @@ public partial class MainWindow : Window
         var (target, subtitle) = page switch
         {
             "Scan center" => (ScanPage, "Fingerprint approved local files and inspect inventory observations."),
-            "Threat center" => (ThreatPage, "Review verified security findings when available."),
+            "Threat center" => (ThreatPage, "Read Microsoft Defender protection status and recorded detections."),
             "Device health" => (HealthPage, "Monitor local system performance and running processes."),
             "AI assistant" => (AssistantPage, "Understand evidence and remediation guidance."),
             "Settings" => (SettingsPage, "Review application privacy, permissions and version."),
@@ -306,6 +310,191 @@ public partial class MainWindow : Window
     }
 
     public sealed record ScanHistoryRow(string Finished, string Mode, string Outcome, int Hashed, int Indicators);
+
+    private async void RefreshDefender_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _defenderCancellation is not null) return;
+
+        var cancellation = new CancellationTokenSource();
+        _defenderCancellation = cancellation;
+        RefreshDefenderButton.IsEnabled = false;
+        DefenderReadState.Text = "Reading local Defender provider…";
+        DefenderOverviewStatus.Text = "Checking…";
+        DefenderOverviewDetail.Text = "Waiting for local provider response.";
+        DefenderAntivirus.Text = DefenderRealtime.Text = DefenderSignatureState.Text = "Unknown";
+        DefenderStatusInfo.Text = "Waiting for current protection status.";
+        DefenderThreatGrid.ItemsSource = null;
+        DefenderDetectionGrid.ItemsSource = null;
+        DefenderThreatSummary.Text = DefenderDetectionSummary.Text = "Reading provider records…";
+        DefenderRecordDetails.Text = "Waiting for provider data.";
+        DefenderGuidance.Text = "Wait for the provider response; you can also review Windows Security directly.";
+        try
+        {
+            var snapshot = await _defenderReader.ReadAsync(cancellation.Token);
+            if (!_closed) RenderDefender(snapshot);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!_closed) RenderDefender(DefenderSnapshot.Unavailable($"Provider read unavailable ({ex.GetType().Name})."));
+        }
+        finally
+        {
+            _defenderCancellation = null;
+            cancellation.Dispose();
+            if (!_closed) RefreshDefenderButton.IsEnabled = true;
+        }
+    }
+
+    private void OpenWindowsSecurity_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var opened = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:windowsdefender")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(this, "Open Start, search for Windows Security, then select Virus & threat protection.",
+                "Open Windows Security", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void RenderDefender(DefenderSnapshot snapshot)
+    {
+        var status = snapshot.StatusRead ? snapshot.Status : null;
+        DefenderAntivirus.Text = EnabledLabel(status?.AntivirusEnabled);
+        DefenderRealtime.Text = EnabledLabel(status?.RealTimeProtectionEnabled);
+        DefenderSignatureState.Text = status?.AntivirusSignatureOutOfDate switch
+        {
+            true => "Out of date",
+            false => "Not flagged stale",
+            _ => "Unknown"
+        };
+        DefenderAntivirus.Foreground = StatusColor(status?.AntivirusEnabled);
+        DefenderRealtime.Foreground = StatusColor(status?.RealTimeProtectionEnabled);
+        DefenderSignatureState.Foreground = StatusColor(status?.AntivirusSignatureOutOfDate is bool stale ? !stale : null);
+        if (status is not null)
+        {
+            DefenderStatusInfo.Text =
+                $"Running mode: {Display(status.AMRunningMode)}  ·  Service: {EnabledLabel(status.AMServiceEnabled)}"
+                + $"{Environment.NewLine}Behavior monitoring: {EnabledLabel(status.BehaviorMonitorEnabled)}"
+                + $"{Environment.NewLine}Signature version: {Display(status.AntivirusSignatureVersion)}"
+                + $"{Environment.NewLine}Signature update: {DisplayDate(status.AntivirusSignatureLastUpdated)}"
+                + $"{Environment.NewLine}Engine version: {Display(status.AMEngineVersion)}"
+                + $"{Environment.NewLine}Last quick scan ended: {DisplayDate(status.QuickScanEndTime)}"
+                + $"{Environment.NewLine}Last full scan ended: {DisplayDate(status.FullScanEndTime)}";
+            DefenderOverviewStatus.Text = "Status available";
+            DefenderOverviewDetail.Text = $"Defender real-time: {EnabledLabel(status.RealTimeProtectionEnabled)}";
+        }
+        else
+        {
+            DefenderStatusInfo.Text = $"Protection status unavailable. {Display(snapshot.StatusError)}";
+            DefenderOverviewStatus.Text = "Status unavailable";
+            DefenderOverviewDetail.Text = "Check provider in Windows Security.";
+        }
+
+        var threats = snapshot.ThreatsRead ? snapshot.Threats : Array.Empty<DefenderThreatRecord>();
+        var detections = snapshot.DetectionsRead ? snapshot.Detections : Array.Empty<DefenderDetectionRecord>();
+        var nameById = threats.Where(t => !string.IsNullOrWhiteSpace(t.ThreatId))
+            .GroupBy(t => t.ThreatId!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.Ordinal);
+        string ThreatName(string? id) =>
+            id is not null && nameById.TryGetValue(id, out string? name) && !string.IsNullOrWhiteSpace(name)
+            ? name : $"Threat ID {Display(id)}";
+
+        DefenderThreatGrid.ItemsSource = threats.Select(t => new DefenderThreatRow(t)).ToArray();
+        DefenderDetectionGrid.ItemsSource = detections.Select(d => new DefenderDetectionRow(d, ThreatName(d.ThreatId))).ToArray();
+
+        int reportedActive = threats.Count(t => t.IsActive == true);
+        int unknownActive = threats.Count(t => !t.IsActive.HasValue);
+        DefenderThreatSummary.Text = snapshot.ThreatsRead
+            ? $"{threats.Length} provider records returned · {reportedActive} marked active · {unknownActive} unknown active status"
+                + (snapshot.ThreatsTruncated ? " · Limited to first 100 returned records" : "")
+            : $"Threat records unavailable. {Display(snapshot.ThreatsError)}";
+        DefenderDetectionSummary.Text = snapshot.DetectionsRead
+            ? $"{detections.Length} provider events returned"
+                + (snapshot.DetectionsTruncated ? " · Limited to first 100 returned events" : "")
+            : $"Detection history unavailable. {Display(snapshot.DetectionsError)}";
+        DefenderRecordDetails.Text = "Select one of the returned provider records to inspect its details.";
+        int successful = (snapshot.StatusRead ? 1 : 0) + (snapshot.ThreatsRead ? 1 : 0) + (snapshot.DetectionsRead ? 1 : 0);
+        DefenderReadState.Text = $"{successful}/3 provider queries available · Read attempt {snapshot.ReadAt.LocalDateTime:g}";
+
+        if (reportedActive > 0)
+        {
+            DefenderGuidance.Text = "Defender marks one or more returned records active. Open Windows Security > Virus & threat protection > Protection history, review the current provider status and follow its recommended action. Do not manually run or delete the affected resources.";
+        }
+        else if (status?.AntivirusSignatureOutOfDate == true)
+        {
+            DefenderGuidance.Text = "Defender reports stale security intelligence. Open Windows Security > Virus & threat protection > Protection updates to review available updates. Review scan options and Protection history there.";
+        }
+        else if (status?.RealTimeProtectionEnabled == false || status?.AntivirusEnabled == false)
+        {
+            DefenderGuidance.Text = "Defender reports antivirus or real-time protection disabled. Check Windows Security for the active security provider; another antivirus product or organizational policy may explain this. Do not disable existing protection.";
+        }
+        else if (successful < 3)
+        {
+            DefenderGuidance.Text = "One or more queries were unavailable. Review Windows Security directly; some records may require authorized access or depend on device policy. Do not interpret unavailable rows as no threats.";
+        }
+        else
+        {
+            DefenderGuidance.Text = "Review Virus & threat protection and Protection history in Windows Security. Run a provider scan there when appropriate; return here to refresh the provider records. Historical records are not a complete security assessment.";
+        }
+    }
+
+    private void DefenderThreat_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DefenderRecordDetails is null || DefenderThreatGrid.SelectedItem is not DefenderThreatRow row) return;
+        var t = row.Record;
+        DefenderRecordDetails.Text = $"{Display(t.Name)}{Environment.NewLine}Threat ID: {Display(t.ThreatId)}"
+            + $"{Environment.NewLine}Severity code: {Display(t.SeverityCode)} · Category code: {Display(t.CategoryCode)}"
+            + $"{Environment.NewLine}Provider active: {YesNo(t.IsActive)} · Provider reports execution: {YesNo(t.DidThreatExecute)}"
+            + $"{Environment.NewLine}Resources (up to five, each shortened if needed):{Environment.NewLine}{FormatResources(t.Resources)}";
+    }
+
+    private void DefenderDetection_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DefenderRecordDetails is null || DefenderDetectionGrid.SelectedItem is not DefenderDetectionRow row) return;
+        var d = row.Record;
+        DefenderRecordDetails.Text = $"{row.Name}{Environment.NewLine}Threat ID: {Display(d.ThreatId)} · Detection ID: {Display(d.DetectionId)}"
+            + $"{Environment.NewLine}Initial detection: {DisplayDate(d.InitialDetectionTime)}"
+            + $"{Environment.NewLine}Remediation time: {DisplayDate(d.RemediationTime)}"
+            + $"{Environment.NewLine}Provider status code: {Display(d.StatusCode)} · Action success reported: {YesNo(d.ActionSuccess)}"
+            + $"{Environment.NewLine}Provider error code: {Display(d.ErrorCode)}"
+            + $"{Environment.NewLine}Resources (up to five, each shortened if needed):{Environment.NewLine}{FormatResources(d.Resources)}";
+    }
+
+    private Brush StatusColor(bool? value) => value switch
+    {
+        true => (Brush)FindResource("Accent"),
+        false => Brushes.Wheat,
+        _ => (Brush)FindResource("TextSecondary")
+    };
+    private static string EnabledLabel(bool? value) => value switch { true => "Enabled", false => "Disabled", _ => "Unknown" };
+    private static string YesNo(bool? value) => value switch { true => "Yes", false => "No", _ => "Unknown" };
+    private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "Unavailable" : value;
+    private static string DisplayDate(string? value) => DateTimeOffset.TryParse(value,
+        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date)
+        ? date.LocalDateTime.ToString("g") : "Unavailable";
+    private static string FormatResources(string[]? values) => values is { Length: > 0 }
+        ? string.Join(Environment.NewLine, values.Take(5)) : "No resource strings returned.";
+
+    public sealed record DefenderThreatRow(DefenderThreatRecord Record)
+    {
+        public string Name => Display(Record.Name);
+        public string Id => Display(Record.ThreatId);
+        public string Severity => Display(Record.SeverityCode);
+        public string Active => YesNo(Record.IsActive);
+    }
+
+    public sealed record DefenderDetectionRow(DefenderDetectionRecord Record, string Name)
+    {
+        public string Time => DisplayDate(Record.InitialDetectionTime);
+        public string Status => Display(Record.StatusCode);
+        public string Action => YesNo(Record.ActionSuccess);
+    }
 
     private async Task SampleAsync()
     {
