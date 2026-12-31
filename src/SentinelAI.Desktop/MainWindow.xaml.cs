@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using FilePath = System.IO.Path;
+using Microsoft.Win32;
+using SentinelAI.Security;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +21,10 @@ namespace SentinelAI.Desktop;
 public partial class MainWindow : Window
 {
     private const int HistoryLimit = 30;
+    private readonly FileInventoryScanner _fileScanner = new();
+    private readonly List<ScanHistoryRow> _scanHistory = new();
+    private CancellationTokenSource? _scanCancellation;
+    private long _scanGeneration;
     private readonly WindowsSystemMonitor _monitor = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly CancellationTokenSource _shutdown = new();
@@ -53,6 +61,7 @@ public partial class MainWindow : Window
         _timer.Stop();
         _timer.Tick -= Timer_Tick;
         _shutdown.Cancel();
+        _scanCancellation?.Cancel();
         if (!_sampling) _shutdown.Dispose();
     }
 
@@ -97,7 +106,7 @@ public partial class MainWindow : Window
     {
         var (target, subtitle) = page switch
         {
-            "Scan center" => (ScanPage, "Review available and planned scan scopes."),
+            "Scan center" => (ScanPage, "Fingerprint approved local files and inspect inventory observations."),
             "Threat center" => (ThreatPage, "Review verified security findings when available."),
             "Device health" => (HealthPage, "Monitor local system performance and running processes."),
             "AI assistant" => (AssistantPage, "Understand evidence and remediation guidance."),
@@ -127,6 +136,176 @@ public partial class MainWindow : Window
         HealthOs.Text = $"{os} · {architecture}";
         HealthCpu.Text = $"{Environment.ProcessorCount} logical processors available to this app";
     }
+
+    private async void QuickScan_Click(object sender, RoutedEventArgs e)
+    {
+        var roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            FilePath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
+        }.Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p))
+         .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (roots.Length == 0)
+        {
+            MessageBox.Show(this, "No default Desktop or Downloads folder was found. Use Custom scan.",
+                "Quick scan", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        await ConfirmAndScanAsync(FileScanMode.Quick, roots);
+    }
+
+    private async void DriveScan_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new OpenFolderDialog { Title = "Choose a folder on the local drive to assess" };
+        if (picker.ShowDialog(this) != true) return;
+        string? root = FilePath.GetPathRoot(picker.FolderName);
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            MessageBox.Show(this, "No local drive root could be determined.", "Drive scan");
+            return;
+        }
+        await ConfirmAndScanAsync(FileScanMode.Drive, new[] { root });
+    }
+
+    private async void FolderScan_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new OpenFolderDialog { Title = "Choose one local folder to inventory" };
+        if (picker.ShowDialog(this) == true)
+            await ConfirmAndScanAsync(FileScanMode.Custom, new[] { picker.FolderName });
+    }
+
+    private async void FileScan_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new OpenFileDialog { Title = "Choose one local file to fingerprint", Multiselect = false, Filter = "All files|*.*" };
+        if (picker.ShowDialog(this) == true)
+            await ConfirmAndScanAsync(FileScanMode.Custom, new[] { picker.FileName });
+    }
+
+    private async Task ConfirmAndScanAsync(FileScanMode mode, string[] roots)
+    {
+        if (_closed || _scanCancellation is not null) return;
+        var limits = ScanLimits.ForMode(mode);
+        string scope = string.Join(Environment.NewLine, roots);
+        string message = $"Read-only inventory scope:{Environment.NewLine}{scope}{Environment.NewLine}{Environment.NewLine}"
+            + $"Maximum {limits.MaxFiles:N0} files, {limits.MaxDirectories:N0} folders, "
+            + $"{limits.MaxFileBytes / 1048576:N0} MiB per file and {limits.MaxTotalBytes / 1048576:N0} MiB total read. "
+            + "Only local fixed/removable drives are eligible. Reparse points, offline entries and files outside the budgets are skipped. "
+            + "No malware verdict, upload or file changes. Continue?";
+        if (MessageBox.Show(this, message, "Approve file inventory", MessageBoxButton.YesNo,
+                MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+
+        var cancellation = new CancellationTokenSource();
+        _scanCancellation = cancellation;
+        long generation = ++_scanGeneration;
+        SetScanControls(true);
+        ScanStatus.Text = "Inventory running";
+        ScanScope.Text = scope;
+        ScanCounters.Text = "Starting measurements…";
+        ScanOutcomeNote.Text = "No known total file count; the progress animation indicates activity, not completion percentage.";
+        ScanProgressBar.Visibility = Visibility.Visible;
+        ScanProgressBar.IsIndeterminate = true;
+        ScanResultGrid.ItemsSource = null;
+        ScanResultsCaption.Text = "Collecting observations; results are available after the inventory stops.";
+        SelectedFileDetails.Text = "Observations will appear once the inventory stops.";
+        FileInventoryStatus.Text = "Inventory running";
+        FileInventoryDetail.Text = "Reading approved scope.";
+        var progress = new Progress<FileScanProgress>(p =>
+        {
+            if (!_closed && _scanCancellation is not null && generation == _scanGeneration)
+                ScanCounters.Text = FormatScanCounters(p);
+        });
+
+        try
+        {
+            var report = await Task.Run(() => _fileScanner.Scan(roots, mode, limits, progress, cancellation.Token));
+            if (!_closed)
+                RenderScanReport(report);
+        }
+        catch (Exception ex)
+        {
+            if (!_closed)
+            {
+                ScanStatus.Text = "Inventory failed";
+                ScanOutcomeNote.Text = $"Unable to complete inventory ({ex.GetType().Name}). No security verdict was produced.";
+                FileInventoryStatus.Text = "Inventory failed";
+                FileInventoryDetail.Text = "Review the scan center.";
+            }
+        }
+        finally
+        {
+            _scanCancellation = null;
+            cancellation.Dispose();
+            if (!_closed)
+            {
+                SetScanControls(false);
+                ScanProgressBar.IsIndeterminate = false;
+                ScanProgressBar.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void CancelScan_Click(object sender, RoutedEventArgs e)
+    {
+        _scanCancellation?.Cancel();
+        CancelScanButton.IsEnabled = false;
+        ScanStatus.Text = "Stopping after current read…";
+    }
+
+    private void SetScanControls(bool running)
+    {
+        QuickScanButton.IsEnabled = !running;
+        DriveScanButton.IsEnabled = !running;
+        FileScanButton.IsEnabled = !running;
+        FolderScanButton.IsEnabled = !running;
+        CancelScanButton.IsEnabled = running;
+    }
+
+    private void RenderScanReport(FileScanReport report)
+    {
+        ScanStatus.Text = report.Outcome switch
+        {
+            FileScanOutcome.Cancelled => "Inventory cancelled · partial results",
+            FileScanOutcome.Limited => "Inventory stopped at budget",
+            _ => "Inventory ended"
+        };
+        ScanCounters.Text = FormatScanCounters(report.Progress);
+        ScanOutcomeNote.Text = (report.LimitReason is null ? "" : report.LimitReason + " ")
+            + "Skipped entries, errors and budget limits can leave coverage incomplete. Neither the presence nor absence of indicators is a malware verdict.";
+        ScanResultsCaption.Text = $"Showing {report.Results.Count:N0} of {report.Progress.FilesHashed:N0} hashed observations (maximum 200; indicators prioritized).";
+        ScanResultGrid.ItemsSource = report.Results.Select(o => new ScanResultRow(o)).ToArray();
+        SelectedFileDetails.Text = "Select a result to inspect its full path, hash and indicators.";
+        _scanHistory.Insert(0, new ScanHistoryRow(report.FinishedAt.LocalDateTime.ToString("g"),
+            report.Mode.ToString(), report.Outcome.ToString(), report.Progress.FilesHashed, report.Progress.FilesWithIndicators));
+        if (_scanHistory.Count > 20) _scanHistory.RemoveAt(20);
+        ScanHistoryGrid.ItemsSource = _scanHistory.ToArray();
+        FileInventoryStatus.Text = report.Outcome == FileScanOutcome.Completed ? "Inventory ended" : "Partial inventory";
+        FileInventoryDetail.Text = $"{report.Progress.FilesHashed:N0} files hashed · {report.Progress.FilesWithIndicators:N0} with indicators";
+    }
+
+    private void ScanResult_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SelectedFileDetails is null || ScanResultGrid.SelectedItem is not ScanResultRow row)
+            return;
+        var o = row.Observation;
+        SelectedFileDetails.Text = $"{o.Path}{Environment.NewLine}SHA-256: {o.Sha256}{Environment.NewLine}"
+            + $"Size: {o.SizeBytes:N0} bytes · Last modified UTC: {o.LastWriteUtc:u}{Environment.NewLine}"
+            + (o.Indicators.Count == 0 ? "No configured indicators observed (not a clean verdict)." :
+                string.Join(Environment.NewLine, o.Indicators) + " — review only; not a malware verdict.");
+    }
+
+    private static string FormatScanCounters(FileScanProgress p) =>
+        $"{p.FilesExamined:N0} examined · {p.FilesHashed:N0} hashed · {p.FilesWithIndicators:N0} with indicators"
+        + $" · {p.SkippedEntries:N0} skipped entries · {p.Errors:N0} errors · {p.BytesRead / 1048576.0:F1} MiB read";
+
+    public sealed record ScanResultRow(FileScanObservation Observation)
+    {
+        public string Name => FilePath.GetFileName(Observation.Path);
+        public string Size => Observation.SizeBytes.ToString("N0");
+        public string Indicator => Observation.Indicators.Count == 0 ? "None observed" : string.Join("; ", Observation.Indicators);
+        public string HashPrefix => Observation.Sha256.Length >= 16 ? Observation.Sha256[..16] + "…" : Observation.Sha256;
+    }
+
+    public sealed record ScanHistoryRow(string Finished, string Mode, string Outcome, int Hashed, int Indicators);
 
     private async Task SampleAsync()
     {

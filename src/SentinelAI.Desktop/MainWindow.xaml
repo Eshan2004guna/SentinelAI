@@ -129,7 +129,7 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.3.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.4.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <StackPanel x:Name="NavigationRail">
@@ -182,7 +182,7 @@
                                 <StackPanel Margin="0,0,15,0">
                                     <TextBlock Text="SECURITY OVERVIEW" Foreground="#89DCC5" FontSize="12" FontWeight="SemiBold"/>
                                     <TextBlock Text="Your device has not been assessed" FontSize="26" FontWeight="SemiBold" Margin="0,11,0,8"/>
-                                    <TextBlock Text="SentinelAI's interface is ready. A security score and threat findings will appear once a detection engine is connected and a scan is completed." Foreground="#B6C7C8" MaxWidth="550" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="Local file inventory and device monitoring are available. Malware findings require a connected detection engine." Foreground="#B6C7C8" MaxWidth="550" HorizontalAlignment="Left"/>
                                     <Button Content="Open scan center" Click="OpenScan_Click" Style="{StaticResource ActionButton}" Margin="0,19,0,0"/>
                                 </StackPanel>
                                 <Border Grid.Column="1" Width="100" Height="100" CornerRadius="50" Background="#203D3B" BorderBrush="#356559" BorderThickness="1" VerticalAlignment="Center">
@@ -200,8 +200,8 @@
                             <Border Style="{StaticResource Card}" Margin="0,0,6,0">
                                 <StackPanel>
                                     <TextBlock Text="File scanning" Style="{StaticResource MutedText}"/>
-                                    <TextBlock Text="Not connected" FontSize="19" FontWeight="SemiBold" Margin="0,12,0,5"/>
-                                    <TextBlock Text="No scan data available." Style="{StaticResource Caption}"/>
+                                    <TextBlock x:Name="FileInventoryStatus" Text="Ready" FontSize="19" FontWeight="SemiBold" Margin="0,12,0,5"/>
+                                    <TextBlock x:Name="FileInventoryDetail" Text="No inventory performed this session." Style="{StaticResource Caption}"/>
                                 </StackPanel>
                             </Border>
                             <Border Grid.Column="1" Style="{StaticResource Card}" Margin="6,0">
@@ -235,32 +235,139 @@
                     </StackPanel>
 
                     <StackPanel x:Name="ScanPage" Visibility="Collapsed">
-                        <Border Style="{StaticResource Card}" Background="#222B32">
+                        <Border Style="{StaticResource Card}" Background="#192D2E">
                             <StackPanel>
-                                <TextBlock Text="Scanning is not available in this build" FontSize="21" FontWeight="SemiBold"/>
-                                <TextBlock Text="The following scan scopes are planned for the file security engine. None of these modes can inspect files yet." Style="{StaticResource MutedText}" Margin="0,8,0,0"/>
+                                <TextBlock Text="File security inventory" FontSize="23" FontWeight="SemiBold"/>
+                                <TextBlock Text="Fingerprint approved local files with SHA-256 and review limited filename or byte-prefix indicators. This is not malware detection." Style="{StaticResource MutedText}" Margin="0,8,0,0"/>
+                                <TextBlock Text="No files are executed, modified, quarantined or uploaded." Foreground="#89DCC5" FontSize="13" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>
+                        <Grid Margin="0,15,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource Card}" Margin="0,0,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Quick scan" FontSize="18" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Desktop and Downloads if available. Up to 2,500 files and 512 MiB." Style="{StaticResource Caption}" Margin="0,8,0,13"/>
+                                    <Button x:Name="QuickScanButton" Content="Quick scan" Click="QuickScan_Click" Style="{StaticResource ActionButton}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource Card}" Margin="6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Drive scan" FontSize="18" FontWeight="SemiBold"/>
+                                    <TextBlock Text="One approved local drive. Up to 30,000 files and 2 GiB." Style="{StaticResource Caption}" Margin="0,8,0,13"/>
+                                    <Button x:Name="DriveScanButton" Content="Select drive" Click="DriveScan_Click" Style="{StaticResource SecondaryButton}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource Card}" Margin="6,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Custom scan" FontSize="18" FontWeight="SemiBold"/>
+                                    <TextBlock Text="One selected file or folder. Up to 10,000 files and 1 GiB." Style="{StaticResource Caption}" Margin="0,8,0,13"/>
+                                    <Button x:Name="FileScanButton" Content="Select file" Click="FileScan_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,0,7"/>
+                                    <Button x:Name="FolderScanButton" Content="Select folder" Click="FolderScan_Click" Style="{StaticResource SecondaryButton}"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
                         <Border Style="{StaticResource Card}" Margin="0,15,0,0">
                             <StackPanel>
-                                <TextBlock Text="Quick scan" FontSize="19" FontWeight="SemiBold"/>
-                                <TextBlock Text="Review common locations where suspicious files and startup items may appear." Style="{StaticResource MutedText}" Margin="0,7,0,12"/>
-                                <Button Content="Quick scan · Unavailable" IsEnabled="False" Style="{StaticResource SecondaryButton}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock x:Name="ScanStatus" Text="Ready to scan" FontSize="19" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="ScanScope" Text="Choose an approved scope above." Style="{StaticResource MutedText}" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                    <Button x:Name="CancelScanButton" Grid.Column="1" Content="Cancel scan" Click="CancelScan_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                </Grid>
+                                <ProgressBar x:Name="ScanProgressBar" Height="8" Margin="0,15,0,8" Background="#2A3948" Foreground="#54DEB1" Visibility="Collapsed"/>
+                                <TextBlock x:Name="ScanCounters" Text="No inventory results yet." Style="{StaticResource MutedText}" Margin="0,6,0,0"/>
+                                <TextBlock x:Name="ScanOutcomeNote" Text="Limits, inaccessible files and skipped items mean coverage may be incomplete." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                        <TextBlock Text="File observations" Style="{StaticResource SectionTitle}" Margin="0,21,0,10"/>
+                        <TextBlock x:Name="ScanResultsCaption" Text="Up to 200 observations are retained; files with indicators are shown first. Select a row for its full details." Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="ScanResultGrid" Height="250" AutoGenerateColumns="False" IsReadOnly="True" SelectionChanged="ScanResult_SelectionChanged"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9"
+                                      RowBackground="#19222E" AlternatingRowBackground="#17202A" BorderThickness="0"
+                                      RowHeight="34" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="File" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="Bytes" Binding="{Binding Size}" Width="95"/>
+                                    <DataGridTextColumn Header="Indicator" Binding="{Binding Indicator}" Width="180"/>
+                                    <DataGridTextColumn Header="SHA-256 (prefix)" Binding="{Binding HashPrefix}" Width="140"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,10,0,0">
                             <StackPanel>
-                                <TextBlock Text="Full scan" FontSize="19" FontWeight="SemiBold"/>
-                                <TextBlock Text="Inspect eligible files across user-selected local drives." Style="{StaticResource MutedText}" Margin="0,7,0,12"/>
-                                <Button Content="Full scan · Unavailable" IsEnabled="False" Style="{StaticResource SecondaryButton}"/>
+                                <TextBlock Text="Selected observation" FontWeight="SemiBold"/>
+                                <TextBox x:Name="SelectedFileDetails" Text="Select a result to inspect its path, SHA-256 and metadata."
+                                         IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" Foreground="#CBD9E5"
+                                         BorderThickness="0" Margin="0,7,0,0" Padding="0" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MaxHeight="155"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
-                            <StackPanel>
-                                <TextBlock Text="Custom scan" FontSize="19" FontWeight="SemiBold"/>
-                                <TextBlock Text="Inspect a selected file or folder after explicit user approval." Style="{StaticResource MutedText}" Margin="0,7,0,12"/>
-                                <Button Content="Custom scan · Unavailable" IsEnabled="False" Style="{StaticResource SecondaryButton}"/>
-                            </StackPanel>
+                        <TextBlock Text="Session scan history" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <TextBlock Text="Latest 20 summaries only. History and file observations are kept in memory and cleared when the app closes." Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="ScanHistoryGrid" Height="165" AutoGenerateColumns="False" IsReadOnly="True"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9"
+                                      RowBackground="#19222E" AlternatingRowBackground="#17202A" BorderThickness="0"
+                                      RowHeight="34" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Finished" Binding="{Binding Finished}" Width="*"/>
+                                    <DataGridTextColumn Header="Scope" Binding="{Binding Mode}" Width="90"/>
+                                    <DataGridTextColumn Header="Outcome" Binding="{Binding Outcome}" Width="100"/>
+                                    <DataGridTextColumn Header="Hashed" Binding="{Binding Hashed}" Width="80"/>
+                                    <DataGridTextColumn Header="Indicators" Binding="{Binding Indicators}" Width="90"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
                         </Border>
                     </StackPanel>
 
@@ -268,7 +375,7 @@
                         <Border Style="{StaticResource Card}" Padding="26">
                             <StackPanel>
                                 <TextBlock Text="Threat findings unavailable" FontSize="23" FontWeight="SemiBold"/>
-                                <TextBlock Text="No detection engine or scan history is connected. This is not a clean bill of health." Style="{StaticResource MutedText}" Margin="0,10,0,18"/>
+                                <TextBlock Text="No malware detection engine is connected. File inventory indicators do not establish that a file is malicious or safe." Style="{StaticResource MutedText}" Margin="0,10,0,18"/>
                                 <TextBlock Text="Verified findings, evidence, risk explanations and user-approved response actions will appear here." Style="{StaticResource MutedText}"/>
                                 <Button Content="Go to scan center" Click="OpenScan_Click" Style="{StaticResource SecondaryButton}" Margin="0,20,0,0"/>
                             </StackPanel>
@@ -413,18 +520,18 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-only operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. It does not send data anywhere or inspect file contents." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. No data is uploaded." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
-                                <TextBlock Text="Not installed. Read-only monitoring runs only while the application is open and can be paused." Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
+                                <TextBlock Text="Not installed. Read-only monitoring and user-initiated scans run only while the application is open. No background service is installed." Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
                             </StackPanel>
                         </Border>
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.3.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Windows device monitoring · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="SentinelAI 0.4.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Windows monitoring and file inventory · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. System monitoring is not antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>
@@ -433,7 +540,7 @@
             </ScrollViewer>
 
             <Border Grid.Row="2" BorderBrush="#263343" BorderThickness="0,1,0,0" Padding="27,10">
-                <TextBlock Text="SentinelAI development preview · Read-only monitoring · No active malware protection" Style="{StaticResource Caption}"/>
+                <TextBlock Text="SentinelAI development preview · Read-only inventory and monitoring · No active malware protection" Style="{StaticResource Caption}"/>
             </Border>
         </Grid>
     </Grid>
