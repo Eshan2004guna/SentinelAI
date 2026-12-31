@@ -127,9 +127,9 @@
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="Development build" FontWeight="SemiBold" FontSize="12"/>
+                            <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.2.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.3.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <StackPanel x:Name="NavigationRail">
@@ -227,6 +227,7 @@
                                 <StackPanel>
                                     <TextBlock x:Name="OverviewDevice" Text="Reading device information..." FontWeight="SemiBold" FontSize="17"/>
                                     <TextBlock x:Name="OverviewPlatform" Style="{StaticResource MutedText}" Margin="0,7,0,0"/>
+                                    <TextBlock x:Name="OverviewLive" Text="Waiting for system measurements…" Foreground="#89DCC5" FontSize="13" Margin="0,9,0,0"/>
                                 </StackPanel>
                                 <Button Grid.Column="1" Content="View device health" Click="OpenHealth_Click" Style="{StaticResource SecondaryButton}" VerticalAlignment="Center" Margin="12,0,0,0"/>
                             </Grid>
@@ -275,32 +276,116 @@
                     </StackPanel>
 
                     <StackPanel x:Name="HealthPage" Visibility="Collapsed">
-                        <Grid Margin="0,0,0,14">
+                        <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <TextBlock Text="Read-only system information" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
-                            <Button Grid.Column="1" Content="Refresh" Click="Refresh_Click" Style="{StaticResource SecondaryButton}" Margin="12,0,0,0"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="MonitoringStatus" Text="Collecting system data…" FontWeight="SemiBold" Foreground="#89DCC5"/>
+                                <TextBlock x:Name="HealthTimestamp" Text="No sample yet" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="RefreshButton" Content="Refresh" Click="Refresh_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/>
+                                <Button x:Name="PauseButton" Content="Pause" Click="ToggleMonitoring_Click" Style="{StaticResource ActionButton}"/>
+                            </StackPanel>
                         </Grid>
-                        <Border Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Text="Device" Style="{StaticResource Caption}"/>
-                                <TextBlock x:Name="HealthDevice" FontSize="19" FontWeight="SemiBold" Margin="0,6,0,15"/>
-                                <TextBlock Text="Operating system version" Style="{StaticResource Caption}"/>
-                                <TextBlock x:Name="HealthOs" Margin="0,5,0,15" FontSize="16"/>
-                                <TextBlock Text="OS architecture" Style="{StaticResource Caption}"/>
-                                <TextBlock x:Name="HealthArchitecture" Margin="0,5,0,15" FontSize="16"/>
-                                <TextBlock Text="Logical processors available to this application" Style="{StaticResource Caption}"/>
-                                <TextBlock x:Name="HealthCpu" Margin="0,5,0,0" FontSize="16"/>
-                            </StackPanel>
-                        </Border>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource Card}" Margin="0,0,7,0">
+                                <StackPanel>
+                                    <TextBlock Text="CPU utilization" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="CpuValue" Text="—" FontSize="33" FontWeight="SemiBold" Margin="0,6,0,3"/>
+                                    <TextBlock Text="All system CPU time" Style="{StaticResource Caption}"/>
+                                    <Viewbox Stretch="Fill" Height="75" Margin="0,12,0,0">
+                                        <Canvas x:Name="CpuChart" Width="300" Height="70" ClipToBounds="True"/>
+                                    </Viewbox>
+                                    <Grid Margin="0,5,0,0">
+                                        <TextBlock Text="Older samples" Style="{StaticResource Caption}"/>
+                                        <TextBlock Text="Now" Style="{StaticResource Caption}" HorizontalAlignment="Right"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource Card}" Margin="7,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Physical memory utilization" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="MemoryValue" Text="—" FontSize="33" FontWeight="SemiBold" Margin="0,6,0,3"/>
+                                    <TextBlock x:Name="MemoryDetail" Text="Waiting for measurements" Style="{StaticResource Caption}"/>
+                                    <Viewbox Stretch="Fill" Height="75" Margin="0,12,0,0">
+                                        <Canvas x:Name="MemoryChart" Width="300" Height="70" ClipToBounds="True"/>
+                                    </Viewbox>
+                                    <Grid Margin="0,5,0,0">
+                                        <TextBlock Text="Older samples" Style="{StaticResource Caption}"/>
+                                        <TextBlock Text="Now" Style="{StaticResource Caption}" HorizontalAlignment="Right"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="Charts: 0–100% fixed scale · last 30 samples · missing readings leave gaps." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
                         <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="System drive" FontSize="17" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="HealthDisk" Text="Waiting for measurement" Style="{StaticResource MutedText}" Margin="0,8,0,10"/>
+                                    <ProgressBar x:Name="DiskUsage" Minimum="0" Maximum="100" Height="8" Background="#2A3948" Foreground="#54DEB1" Visibility="Collapsed"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                    <TextBlock Text="System uptime" FontSize="17" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="UptimeValue" Text="—" FontSize="22" FontWeight="SemiBold" Margin="0,7,0,0"/>
+                                    <TextBlock x:Name="HealthCpu" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                    <TextBlock x:Name="HealthOs" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="16">
                             <StackPanel>
-                                <TextBlock Text="System drive" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="HealthDisk" Style="{StaticResource MutedText}" Margin="0,8,0,12"/>
-                                <ProgressBar x:Name="DiskUsage" Minimum="0" Maximum="100" Height="8" Background="#2A3948" Foreground="#54DEB1" Visibility="Collapsed"/>
-                                <TextBlock x:Name="HealthTimestamp" Style="{StaticResource Caption}" Margin="0,12,0,0"/>
+                                <TextBlock Text="Resource notices" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="ResourceNotice" Text="Waiting for measurements." Style="{StaticResource MutedText}" Margin="0,6,0,0"/>
+                                <TextBlock Text="Resource usage alone does not establish malware activity." Style="{StaticResource Caption}" Margin="0,6,0,0"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Text="Live CPU, RAM and security monitoring will be added in the system monitoring phase." Style="{StaticResource MutedText}" Margin="0,16,0,0"/>
+                        <Grid Margin="0,22,0,10">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="Running processes" Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" x:Name="ProcessCountText" Text="Waiting for measurements" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                        </Grid>
+                        <TextBlock Text="Top 40 by measured CPU share, then memory. CPU estimates need two samples; unavailable values are shown as dashes." Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="ProcessGrid" Height="280" AutoGenerateColumns="False" IsReadOnly="True"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9"
+                                      RowBackground="#19222E" AlternatingRowBackground="#17202A" BorderThickness="0"
+                                      RowHeight="34" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Process" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="PID" Binding="{Binding ProcessId}" Width="80"/>
+                                    <DataGridTextColumn Header="CPU share*" Binding="{Binding Cpu}" Width="115"/>
+                                    <DataGridTextColumn Header="Memory" Binding="{Binding Memory}" Width="115"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <TextBlock Text="*Estimated share normalized using logical processors available to this app. Memory is working set, not unique physical RAM." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
                     </StackPanel>
 
                     <StackPanel x:Name="AssistantPage" Visibility="Collapsed">
@@ -328,19 +413,19 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-only operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads basic device information and does not upload it." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. It does not send data anywhere or inspect file contents." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
-                                <TextBlock Text="Not installed. Closing this application stops its activity." Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
+                                <TextBlock Text="Not installed. Read-only monitoring runs only while the application is open and can be paused." Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
                             </StackPanel>
                         </Border>
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.2.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Desktop UI foundation for Windows · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
-                                <TextBlock Text="Development preview. Not antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
+                                <TextBlock Text="SentinelAI 0.3.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Windows device monitoring · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="Development preview. System monitoring is not antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -348,7 +433,7 @@
             </ScrollViewer>
 
             <Border Grid.Row="2" BorderBrush="#263343" BorderThickness="0,1,0,0" Padding="27,10">
-                <TextBlock Text="SentinelAI development preview · No active protection or system changes" Style="{StaticResource Caption}"/>
+                <TextBlock Text="SentinelAI development preview · Read-only monitoring · No active malware protection" Style="{StaticResource Caption}"/>
             </Border>
         </Grid>
     </Grid>
