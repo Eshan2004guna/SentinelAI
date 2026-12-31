@@ -129,7 +129,7 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.4.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.5.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <StackPanel x:Name="NavigationRail">
@@ -182,8 +182,11 @@
                                 <StackPanel Margin="0,0,15,0">
                                     <TextBlock Text="SECURITY OVERVIEW" Foreground="#89DCC5" FontSize="12" FontWeight="SemiBold"/>
                                     <TextBlock Text="Your device has not been assessed" FontSize="26" FontWeight="SemiBold" Margin="0,11,0,8"/>
-                                    <TextBlock Text="Local file inventory and device monitoring are available. Malware findings require a connected detection engine." Foreground="#B6C7C8" MaxWidth="550" HorizontalAlignment="Left"/>
-                                    <Button Content="Open scan center" Click="OpenScan_Click" Style="{StaticResource ActionButton}" Margin="0,19,0,0"/>
+                                    <TextBlock Text="Local file inventory and monitoring are available. Read Microsoft Defender status and recorded detections from the Threat center. SentinelAI is not a standalone antivirus." Foreground="#B6C7C8" MaxWidth="550" HorizontalAlignment="Left"/>
+                                    <WrapPanel Margin="0,19,0,0">
+                                        <Button Content="Open scan center" Click="OpenScan_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                        <Button Content="Review Defender" Click="OpenThreat_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"/>
+                                    </WrapPanel>
                                 </StackPanel>
                                 <Border Grid.Column="1" Width="100" Height="100" CornerRadius="50" Background="#203D3B" BorderBrush="#356559" BorderThickness="1" VerticalAlignment="Center">
                                     <Path Data="M20,4 L34,10 L34,22 C34,30 27,36 20,40 C13,36 6,30 6,22 L6,10 Z"
@@ -206,9 +209,9 @@
                             </Border>
                             <Border Grid.Column="1" Style="{StaticResource Card}" Margin="6,0">
                                 <StackPanel>
-                                    <TextBlock Text="Threat detection" Style="{StaticResource MutedText}"/>
-                                    <TextBlock Text="Not assessed" FontSize="19" FontWeight="SemiBold" Margin="0,12,0,5"/>
-                                    <TextBlock Text="No verified findings yet." Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Microsoft Defender" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="DefenderOverviewStatus" Text="Not checked" FontSize="19" FontWeight="SemiBold" Margin="0,12,0,5"/>
+                                    <TextBlock x:Name="DefenderOverviewDetail" Text="Read local provider status on demand." Style="{StaticResource Caption}"/>
                                 </StackPanel>
                             </Border>
                             <Border Grid.Column="2" Style="{StaticResource Card}" Margin="6,0,0,0">
@@ -372,12 +375,139 @@
                     </StackPanel>
 
                     <StackPanel x:Name="ThreatPage" Visibility="Collapsed">
-                        <Border Style="{StaticResource Card}" Padding="26">
+                        <Border Style="{StaticResource Card}" Background="#192D2E">
                             <StackPanel>
-                                <TextBlock Text="Threat findings unavailable" FontSize="23" FontWeight="SemiBold"/>
-                                <TextBlock Text="No malware detection engine is connected. File inventory indicators do not establish that a file is malicious or safe." Style="{StaticResource MutedText}" Margin="0,10,0,18"/>
-                                <TextBlock Text="Verified findings, evidence, risk explanations and user-approved response actions will appear here." Style="{StaticResource MutedText}"/>
-                                <Button Content="Go to scan center" Click="OpenScan_Click" Style="{StaticResource SecondaryButton}" Margin="0,20,0,0"/>
+                                <TextBlock Text="Microsoft Defender integration" FontSize="23" FontWeight="SemiBold"/>
+                                <TextBlock Text="Read existing Microsoft Defender protection status and threat records. Nothing is changed or uploaded; Windows Security remains responsible for scans and remediation." Style="{StaticResource MutedText}" Margin="0,8,0,0"/>
+                                <WrapPanel Margin="0,15,0,0">
+                                    <Button x:Name="RefreshDefenderButton" Content="Read Defender status &amp; history" Click="RefreshDefender_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                    <Button Content="Open Windows Security settings" Click="OpenWindowsSecurity_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="DefenderReadState" Text="Not queried. Select Read Defender to begin." Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Provider protection status" Style="{StaticResource SectionTitle}" Margin="0,22,0,12"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource Card}" Margin="0,0,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Antivirus" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="DefenderAntivirus" Text="Unknown" FontSize="19" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource Card}" Margin="6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Real-time protection" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="DefenderRealtime" Text="Unknown" FontSize="19" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource Card}" Margin="6,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Security intelligence" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="DefenderSignatureState" Text="Unknown" FontSize="19" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="DefenderStatusInfo" Text="Provider details will appear after a successful read." Style="{StaticResource MutedText}"/>
+                                <TextBlock Text="These settings describe Microsoft Defender only. A disabled or passive provider does not establish the status of other antivirus products." Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="Recorded threats" Style="{StaticResource SectionTitle}" Margin="0,24,0,10"/>
+                        <TextBlock x:Name="DefenderThreatSummary" Text="Not queried. No threat history is available yet." Style="{StaticResource Caption}" Margin="0,0,0,9"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="DefenderThreatGrid" Height="210" AutoGenerateColumns="False" IsReadOnly="True" SelectionChanged="DefenderThreat_SelectionChanged"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9"
+                                      RowBackground="#19222E" AlternatingRowBackground="#17202A" BorderThickness="0"
+                                      RowHeight="34" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Provider threat name" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="Severity code" Binding="{Binding Severity}" Width="110"/>
+                                    <DataGridTextColumn Header="Active (provider)" Binding="{Binding Active}" Width="125"/>
+                                    <DataGridTextColumn Header="Threat ID" Binding="{Binding Id}" Width="115"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <TextBlock Text="Severity and other numeric codes are displayed exactly as returned; review the named severity in Windows Security." Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+
+                        <TextBlock Text="Detection events" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <TextBlock x:Name="DefenderDetectionSummary" Text="Not queried. No detection history is available yet." Style="{StaticResource Caption}" Margin="0,0,0,9"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="DefenderDetectionGrid" Height="230" AutoGenerateColumns="False" IsReadOnly="True" SelectionChanged="DefenderDetection_SelectionChanged"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9"
+                                      RowBackground="#19222E" AlternatingRowBackground="#17202A" BorderThickness="0"
+                                      RowHeight="34" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Threat / ID" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="Detected" Binding="{Binding Time}" Width="155"/>
+                                    <DataGridTextColumn Header="Status code" Binding="{Binding Status}" Width="95"/>
+                                    <DataGridTextColumn Header="Action success" Binding="{Binding Action}" Width="110"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Selected provider record" FontWeight="SemiBold"/>
+                                <TextBox x:Name="DefenderRecordDetails" Text="Select a threat or detection event to inspect its provider details."
+                                         IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" Foreground="#CBD9E5"
+                                         BorderThickness="0" Padding="0" Margin="0,7,0,0" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MaxHeight="175"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Recommended next step" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource Card}" Background="#192D2E">
+                            <StackPanel>
+                                <TextBlock x:Name="DefenderGuidance" Text="Open Windows Security and review Virus &amp; threat protection. Run a provider scan there when needed; review Protection history for any recommended action." Style="{StaticResource MutedText}"/>
+                                <TextBlock Text="An empty history is not a clean-system verdict. SentinelAI never removes threats, changes exclusions, disables antivirus, or escalates permissions." Style="{StaticResource Caption}" Margin="0,12,0,0"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -520,7 +650,7 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-only operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. No data is uploaded." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records are queried only on request. No data is uploaded by SentinelAI." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
@@ -530,9 +660,9 @@
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.4.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Windows monitoring and file inventory · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
-                                <TextBlock Text="Development preview. System monitoring is not antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
+                                <TextBlock Text="SentinelAI 0.5.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Windows monitoring, file inventory and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -540,7 +670,7 @@
             </ScrollViewer>
 
             <Border Grid.Row="2" BorderBrush="#263343" BorderThickness="0,1,0,0" Padding="27,10">
-                <TextBlock Text="SentinelAI development preview · Read-only inventory and monitoring · No active malware protection" Style="{StaticResource Caption}"/>
+                <TextBlock Text="SentinelAI development preview · Read-only inventory and Defender reporting · Not standalone antivirus protection" Style="{StaticResource Caption}"/>
             </Border>
         </Grid>
     </Grid>
