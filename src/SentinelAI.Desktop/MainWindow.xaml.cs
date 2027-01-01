@@ -23,6 +23,11 @@ public partial class MainWindow : Window
     private const int HistoryLimit = 30;
     private readonly FileInventoryScanner _fileScanner = new();
     private readonly WindowsDefenderReader _defenderReader = new();
+    private readonly WindowsNetworkReader _networkReader = new();
+    private NetworkSnapshot? _networkSnapshot;
+    private CancellationTokenSource? _networkCancellation;
+    private string _networkProtocol = "All";
+    private bool _networkWildcardsOnly;
     private readonly WindowsProcessExplorer _processExplorer = new();
     private ProcessExplorerSnapshot? _explorerSnapshot;
     private CancellationTokenSource? _explorerCancellation;
@@ -70,6 +75,7 @@ public partial class MainWindow : Window
         _scanCancellation?.Cancel();
         _defenderCancellation?.Cancel();
         _explorerCancellation?.Cancel();
+        _networkCancellation?.Cancel();
         if (!_sampling) _shutdown.Dispose();
     }
 
@@ -119,11 +125,12 @@ public partial class MainWindow : Window
             "Threat center" => (ThreatPage, "Read Microsoft Defender protection status and recorded detections."),
             "Device health" => (HealthPage, "Monitor local system performance and running processes."),
             "Process explorer" => (ProcessExplorerPage, "Inspect running processes and their local executable files."),
+            "Network monitor" => (NetworkPage, "Review local network endpoints and adapter counters."),
             "AI assistant" => (AssistantPage, "Understand evidence and remediation guidance."),
             "Settings" => (SettingsPage, "Review application privacy, permissions and version."),
             _ => (OverviewPage, "Review the device and available security features.")
         };
-        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, AssistantPage, SettingsPage })
+        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, AssistantPage, SettingsPage })
             pane.Visibility = ReferenceEquals(pane, target) ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
         PageSubtitle.Text = subtitle;
@@ -641,6 +648,170 @@ public partial class MainWindow : Window
         public string Memory => Entry.WorkingSetBytes.HasValue ? $"{Entry.WorkingSetBytes.Value / 1048576.0:F1} MiB" : "—";
         public string Notice => Entry.HasResourceNotice ? "High usage" :
             Entry.CpuPercent is null && Entry.WorkingSetBytes is null ? "Unknown" : "None observed";
+    }
+
+    private async void RefreshNetwork_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _networkCancellation is not null) return;
+        var cancellation = new CancellationTokenSource();
+        _networkCancellation = cancellation;
+        RefreshNetworkButton.IsEnabled = false;
+        CancelNetworkButton.IsEnabled = true;
+        ClearNetworkSnapshot();
+        NetworkStatus.Text = "Reading Windows endpoint metadata…";
+        try
+        {
+            var snapshot = await Task.Run(() => _networkReader.ReadAsync(cancellation.Token));
+            if (_closed) return;
+            cancellation.Token.ThrowIfCancellationRequested();
+            _networkSnapshot = snapshot;
+            NetworkTcpCount.Text = CountNetworkRows(snapshot.Tcp);
+            NetworkUdpCount.Text = CountNetworkRows(snapshot.Udp);
+            NetworkTcpSummary.Text = snapshot.Tcp.Available
+                ? $"{snapshot.Tcp.Rows.Count(r => r.IsEstablished):N0} established in loaded rows" : "Provider unavailable";
+            NetworkUdpSummary.Text = snapshot.Udp.Available ? "Local endpoints only" : "Provider unavailable";
+            NetworkListenerCount.Text = snapshot.Tcp.Available
+                ? snapshot.Tcp.Rows.Count(r => r.IsWildcardListener).ToString("N0") : "—";
+            NetworkStatus.Text = $"Snapshot completed {snapshot.CapturedAt.LocalDateTime:T} · "
+                + QuerySummary("TCP", snapshot.Tcp) + " · " + QuerySummary("UDP", snapshot.Udp);
+            NetworkAdapterGrid.ItemsSource = snapshot.Adapters.Select(a => new NetworkAdapterRow(a)).ToArray();
+            NetworkAdapterStatus.Text = snapshot.AdaptersAvailable
+                ? $"{snapshot.Adapters.Count:N0} adapter rows" + (snapshot.AdaptersTruncated ? " · first 64 only" : "")
+                : snapshot.AdapterNote ?? "Adapter metadata unavailable.";
+            ApplyNetworkFilter();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!_closed) NetworkStatus.Text = "Refresh cancelled. No snapshot retained.";
+        }
+        catch (Exception ex)
+        {
+            if (!_closed)
+            {
+                ClearNetworkSnapshot();
+                NetworkStatus.Text = $"Network snapshot unavailable ({ex.GetType().Name}).";
+            }
+        }
+        finally
+        {
+            _networkCancellation = null;
+            cancellation.Dispose();
+            if (!_closed)
+            {
+                RefreshNetworkButton.IsEnabled = true;
+                CancelNetworkButton.IsEnabled = false;
+            }
+        }
+    }
+
+    private void CancelNetwork_Click(object sender, RoutedEventArgs e)
+    {
+        _networkCancellation?.Cancel();
+        CancelNetworkButton.IsEnabled = false;
+    }
+
+    private void ClearNetworkSnapshot()
+    {
+        _networkSnapshot = null;
+        NetworkGrid.ItemsSource = null;
+        NetworkAdapterGrid.ItemsSource = null;
+        NetworkTcpCount.Text = NetworkUdpCount.Text = NetworkListenerCount.Text = "—";
+        NetworkTcpSummary.Text = NetworkUdpSummary.Text = "Awaiting snapshot";
+        NetworkFilterCount.Text = "No endpoint snapshot retained.";
+        NetworkAdapterStatus.Text = "No adapter snapshot retained.";
+        NetworkDetails.Text = "Select an endpoint to review its reported metadata.";
+    }
+
+    private static string CountNetworkRows(NetworkEndpointQuery query) =>
+        query.Available ? query.Rows.Length.ToString("N0") : "—";
+
+    private static string QuerySummary(string protocol, NetworkEndpointQuery query) =>
+        query.Available ? $"{protocol}: {query.Rows.Length:N0} loaded" + (query.Truncated ? " (limited)" : "")
+            : $"{protocol}: {query.Note ?? "unavailable"}";
+
+    private void NetworkFilter_Changed(object sender, TextChangedEventArgs e) => ApplyNetworkFilter();
+
+    private void CycleNetworkProtocol_Click(object sender, RoutedEventArgs e)
+    {
+        _networkProtocol = _networkProtocol switch { "All" => "TCP", "TCP" => "UDP", _ => "All" };
+        NetworkProtocolButton.Content = $"Protocol: {_networkProtocol}";
+        ApplyNetworkFilter();
+    }
+
+    private void ToggleNetworkNotice_Click(object sender, RoutedEventArgs e)
+    {
+        _networkWildcardsOnly = !_networkWildcardsOnly;
+        NetworkNoticeButton.Content = _networkWildcardsOnly ? "Show all bindings" : "Show wildcard bindings only";
+        ApplyNetworkFilter();
+    }
+
+    private void ApplyNetworkFilter()
+    {
+        if (_networkSnapshot is null || NetworkSearchBox is null || NetworkGrid is null) return;
+        var all = _networkSnapshot.Tcp.Rows.Concat(_networkSnapshot.Udp.Rows);
+        string search = NetworkSearchBox.Text.Trim();
+        var rows = all.Where(r => _networkProtocol == "All" || r.Protocol == _networkProtocol)
+            .Where(r => !_networkWildcardsOnly || r.Observation != "None classified")
+            .Select(r => new NetworkRow(r))
+            .Where(r => search.Length == 0 || new[] { r.Protocol, r.Local, r.Remote, r.State, r.Pid, r.Name, r.Scope }
+                .Any(value => value.Contains(search, StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+        NetworkGrid.ItemsSource = rows;
+        NetworkFilterCount.Text = $"{rows.Length:N0} of {all.Count():N0} loaded endpoint rows"
+            + (!_networkSnapshot.Tcp.Available || !_networkSnapshot.Udp.Available ? " · incomplete provider coverage" : "");
+        if (NetworkGrid.SelectedItem is null)
+            NetworkDetails.Text = "Select an endpoint to review its reported metadata.";
+    }
+
+    private void Network_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (NetworkDetails is null) return;
+        if (NetworkGrid.SelectedItem is not NetworkRow row)
+        {
+            NetworkDetails.Text = "Select an endpoint to review its reported metadata.";
+            return;
+        }
+        var endpoint = row.Endpoint;
+        string context = endpoint.IsWildcardListener
+            ? "A wildcard TCP bind can accept connections on multiple interfaces, subject to firewall and routing. It does not prove external reachability."
+            : endpoint.Protocol == "UDP"
+                ? "UDP is connectionless. This snapshot reports a local binding, not remote peers or traffic."
+                : "The peer address scope is descriptive. This snapshot does not identify the destination owner or show traffic content.";
+        NetworkDetails.Text = $"{row.Protocol} · Local: {row.Local} · Remote: {row.Remote}"
+            + $"{Environment.NewLine}State: {row.State} · PID: {row.Pid} · Current name lookup: {row.Name}"
+            + $"{Environment.NewLine}Local scope: {NetworkAddressScope.Classify(endpoint.LocalAddress)} · Peer scope: {row.Scope}"
+            + $"{Environment.NewLine}Observation: {endpoint.Observation}"
+            + $"{Environment.NewLine}{Environment.NewLine}{context}"
+            + $"{Environment.NewLine}PID/name mapping is best effort and may be stale or reused. Verify the associated application before drawing conclusions. Review unexpected activity in Windows Security or your trusted firewall. No malware verdict is produced.";
+    }
+
+    public sealed record NetworkRow(NetworkEndpoint Endpoint)
+    {
+        public string Protocol => Display(Endpoint.Protocol);
+        public string Local => FormatEndpoint(Endpoint.LocalAddress, Endpoint.LocalPort);
+        public string Remote => Endpoint.Protocol == "UDP" ? "Not reported" : FormatEndpoint(Endpoint.RemoteAddress, Endpoint.RemotePort);
+        public string State => Endpoint.Protocol == "UDP" ? "Bound" : Display(Endpoint.State);
+        public string Pid => Endpoint.ProcessId?.ToString() ?? "—";
+        public string Name => Display(Endpoint.ProcessName);
+        public string Scope => Endpoint.Scope;
+
+        private static string FormatEndpoint(string? address, int? port)
+        {
+            if (string.IsNullOrWhiteSpace(address)) return "Unavailable";
+            if (!port.HasValue) return address;
+            return address.Contains(':') ? $"[{address}]:{port}" : $"{address}:{port}";
+        }
+    }
+
+    public sealed record NetworkAdapterRow(NetworkAdapterReading Adapter)
+    {
+        public string Name => Adapter.Name;
+        public string Type => Adapter.Type;
+        public string Status => Adapter.Status;
+        public string Received => FormatCounter(Adapter.BytesReceived);
+        public string Sent => FormatCounter(Adapter.BytesSent);
+        private static string FormatCounter(long? value) => value is >= 0
+            ? $"{value.Value / 1048576.0:N2} MiB" : "—";
     }
 
     private async Task SampleAsync()
