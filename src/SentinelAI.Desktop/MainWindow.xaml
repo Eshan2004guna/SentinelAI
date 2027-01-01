@@ -129,9 +129,10 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.6.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.7.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel x:Name="NavigationRail">
                     <TextBlock Text="WORKSPACE" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="13,0,0,9"/>
                     <Button x:Name="OverviewNav" Content="Overview" Tag="Overview" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
@@ -139,10 +140,12 @@
                     <Button Content="Threat center" Tag="Threat center" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Device health" Tag="Device health" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Process explorer" Tag="Process explorer" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
+                    <Button Content="Network monitor" Tag="Network monitor" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <TextBlock Text="INTELLIGENCE" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="13,24,0,9"/>
                     <Button Content="AI assistant" Tag="AI assistant" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Settings" Tag="Settings" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                 </StackPanel>
+                </ScrollViewer>
             </DockPanel>
         </Border>
 
@@ -731,6 +734,143 @@
                         </Border>
                     </StackPanel>
 
+                    <StackPanel x:Name="NetworkPage" Visibility="Collapsed">
+                        <Border Style="{StaticResource Card}" Background="#192D2E">
+                            <StackPanel>
+                                <TextBlock Text="Local network activity" FontSize="23" FontWeight="SemiBold"/>
+                                <TextBlock Text="Review Windows-reported TCP connections, UDP bindings and network adapter counters. No packets are collected and no remote hosts are contacted by this monitor." Style="{StaticResource MutedText}" Margin="0,8,0,0"/>
+                                <WrapPanel Margin="0,15,0,0">
+                                    <Button x:Name="RefreshNetworkButton" Content="Refresh network snapshot" Click="RefreshNetwork_Click" Style="{StaticResource ActionButton}"/>
+                                    <Button x:Name="CancelNetworkButton" Content="Cancel" Click="CancelNetwork_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="10,0,0,0"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="NetworkStatus" Text="No snapshot yet." Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Grid Margin="0,15,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource Card}" Margin="0,0,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="TCP rows" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="NetworkTcpCount" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0"/>
+                                    <TextBlock x:Name="NetworkTcpSummary" Text="Not queried" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource Card}" Margin="6,0">
+                                <StackPanel>
+                                    <TextBlock Text="UDP bindings" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="NetworkUdpCount" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0"/>
+                                    <TextBlock x:Name="NetworkUdpSummary" Text="Not queried" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource Card}" Margin="6,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="TCP wildcard listeners" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="NetworkListenerCount" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0"/>
+                                    <TextBlock Text="Exposure context, not a threat verdict" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <TextBlock Text="Endpoints" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <TextBlock Text="Search process, PID, address, port or state" Style="{StaticResource Caption}" Margin="0,0,0,5"/>
+                        <TextBox x:Name="NetworkSearchBox" TextChanged="NetworkFilter_Changed" Background="#19222E" Foreground="#ECF2F9"
+                                 BorderBrush="#394B5D" Padding="9,7" FontSize="14"/>
+                        <WrapPanel Margin="0,10,0,10">
+                            <Button x:Name="NetworkProtocolButton" Content="Protocol: All" Click="CycleNetworkProtocol_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                            <Button x:Name="NetworkNoticeButton" Content="Show wildcard bindings only" Click="ToggleNetworkNotice_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="NetworkFilterCount" Text="Refresh to load endpoint rows." Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="NetworkGrid" Height="300" AutoGenerateColumns="False" IsReadOnly="True" SelectionChanged="Network_SelectionChanged"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9"
+                                      RowBackground="#19222E" AlternatingRowBackground="#17202A" BorderThickness="0"
+                                      RowHeight="34" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Protocol" Binding="{Binding Protocol}" Width="75"/>
+                                    <DataGridTextColumn Header="Local endpoint" Binding="{Binding Local}" Width="165"/>
+                                    <DataGridTextColumn Header="Remote endpoint" Binding="{Binding Remote}" Width="165"/>
+                                    <DataGridTextColumn Header="State" Binding="{Binding State}" Width="105"/>
+                                    <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="70"/>
+                                    <DataGridTextColumn Header="Process (best effort)" Binding="{Binding Name}" Width="170"/>
+                                    <DataGridTextColumn Header="Peer scope" Binding="{Binding Scope}" Width="150"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <TextBlock Text="TCP states and process names may change after collection. UDP rows show local bindings only. Counts are for loaded rows, not the whole device if truncated." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                        <TextBlock Text="Endpoint details" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource Card}">
+                            <TextBox x:Name="NetworkDetails" Text="Select an endpoint to review its reported metadata."
+                                     IsReadOnly="True" TextWrapping="Wrap" Background="#121B24" Foreground="#CBD9E5"
+                                     BorderBrush="#293748" BorderThickness="1" Padding="10"
+                                     AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MinHeight="120" MaxHeight="250"/>
+                        </Border>
+                        <TextBlock Text="Network adapters" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <TextBlock x:Name="NetworkAdapterStatus" Text="No adapter snapshot yet." Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="NetworkAdapterGrid" Height="220" AutoGenerateColumns="False" IsReadOnly="True"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9"
+                                      RowBackground="#19222E" AlternatingRowBackground="#17202A" BorderThickness="0"
+                                      RowHeight="34" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Adapter" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="115"/>
+                                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90"/>
+                                    <DataGridTextColumn Header="Received" Binding="{Binding Received}" Width="115"/>
+                                    <DataGridTextColumn Header="Sent" Binding="{Binding Sent}" Width="115"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <TextBlock Text="Received and sent are cumulative adapter IP-statistics counters, not live bandwidth or per-process traffic. Counters can reset. A dash means unavailable." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                    </StackPanel>
+
                     <StackPanel x:Name="AssistantPage" Visibility="Collapsed">
                         <Border Style="{StaticResource Card}" Background="#192B33" Padding="25">
                             <StackPanel>
@@ -756,7 +896,7 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-only operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records and executable inspection are queried only on request. SentinelAI does not upload files. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata are queried only on request. Network snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
@@ -766,8 +906,8 @@
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.6.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Windows monitoring, process intelligence, file inventory and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="SentinelAI 0.7.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Windows monitoring, network metadata, process intelligence, file inventory and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>
