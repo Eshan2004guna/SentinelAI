@@ -129,7 +129,7 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.5.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.6.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <StackPanel x:Name="NavigationRail">
@@ -138,6 +138,7 @@
                     <Button Content="Scan center" Tag="Scan center" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Threat center" Tag="Threat center" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Device health" Tag="Device health" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
+                    <Button Content="Process explorer" Tag="Process explorer" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <TextBlock Text="INTELLIGENCE" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="13,24,0,9"/>
                     <Button Content="AI assistant" Tag="AI assistant" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Settings" Tag="Settings" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
@@ -625,6 +626,111 @@
                         <TextBlock Text="*Estimated share normalized using logical processors available to this app. Memory is working set, not unique physical RAM." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
                     </StackPanel>
 
+                    <StackPanel x:Name="ProcessExplorerPage" Visibility="Collapsed">
+                        <Border Style="{StaticResource Card}" Background="#192D2E">
+                            <StackPanel>
+                                <TextBlock Text="Running process intelligence" FontSize="23" FontWeight="SemiBold"/>
+                                <TextBlock Text="Review a local process snapshot. Select an identifiable process to inspect its on-disk executable fingerprint and Windows Authenticode signature." Style="{StaticResource MutedText}" Margin="0,8,0,0"/>
+                                <Button x:Name="RefreshExplorerButton" Content="Refresh process list" Click="RefreshExplorer_Click" Style="{StaticResource ActionButton}" Margin="0,15,0,0"/>
+                                <TextBlock x:Name="ExplorerStatus" Text="No process snapshot yet." Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Grid Margin="0,15,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource Card}" Margin="0,0,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Processes enumerated" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="ExplorerTotal" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource Card}" Margin="6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Rows in snapshot" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="ExplorerRows" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource Card}" Margin="6,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Resource notices" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="ExplorerNotices" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,9,0,0"/>
+                                    <TextBlock Text="CPU ≥25% or working set ≥512 MiB" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="Process snapshot" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="Search name or PID" Style="{StaticResource Caption}" Margin="0,0,0,5"/>
+                                <TextBox x:Name="ProcessSearchBox" TextChanged="ProcessFilter_Changed" Background="#19222E" Foreground="#ECF2F9"
+                                         BorderBrush="#394B5D" Padding="9,7" FontSize="14"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="ProcessNoticeFilter" Content="Show resource notices only" Click="ToggleNoticeFilter_Click"
+                                    Style="{StaticResource SecondaryButton}" VerticalAlignment="Bottom" Margin="10,0,0,0"/>
+                        </Grid>
+                        <TextBlock x:Name="ExplorerFilterCount" Text="Refresh to load processes." Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="ExplorerGrid" Height="290" AutoGenerateColumns="False" IsReadOnly="True" SelectionChanged="Explorer_SelectionChanged"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9"
+                                      RowBackground="#19222E" AlternatingRowBackground="#17202A" BorderThickness="0"
+                                      RowHeight="34" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Process" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="75"/>
+                                    <DataGridTextColumn Header="CPU share" Binding="{Binding Cpu}" Width="110"/>
+                                    <DataGridTextColumn Header="Working set" Binding="{Binding Memory}" Width="110"/>
+                                    <DataGridTextColumn Header="Resource notice" Binding="{Binding Notice}" Width="135"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <TextBlock Text="Refresh twice to measure CPU share between snapshots. Missing data is shown as a dash. Resource notices are not malware findings." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+
+                        <TextBlock Text="Executable investigation" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock x:Name="ExplorerSelectedTitle" Text="No process selected" FontSize="17" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="ExplorerSelectedSubtitle" Text="Select a process with an available start identity." Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                    <Button x:Name="InspectProcessButton" Grid.Column="1" Content="Inspect executable" Click="InspectProcess_Click"
+                                            IsEnabled="False" Style="{StaticResource ActionButton}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                </Grid>
+                                <TextBox x:Name="ExplorerInspectionDetails" Text="No executable inspection performed."
+                                         IsReadOnly="True" TextWrapping="Wrap" Background="#121B24" Foreground="#CBD9E5"
+                                         BorderBrush="#293748" BorderThickness="1" Padding="10" Margin="0,14,0,0"
+                                         AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MinHeight="105" MaxHeight="250"/>
+                                <TextBlock Text="Inspection is limited to eligible local executable files up to 64 MiB. Signature status is reported by Windows, and signer subject is a certificate field, not proof that a process is safe." Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+                                <TextBlock Text="No process is terminated, injected into or modified. OS certificate trust checks may use system-managed certificate infrastructure." Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
                     <StackPanel x:Name="AssistantPage" Visibility="Collapsed">
                         <Border Style="{StaticResource Card}" Background="#192B33" Padding="25">
                             <StackPanel>
@@ -650,7 +756,7 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-only operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records are queried only on request. No data is uploaded by SentinelAI." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records and executable inspection are queried only on request. SentinelAI does not upload files. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
@@ -660,8 +766,8 @@
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.5.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Windows monitoring, file inventory and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="SentinelAI 0.6.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Windows monitoring, process intelligence, file inventory and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>

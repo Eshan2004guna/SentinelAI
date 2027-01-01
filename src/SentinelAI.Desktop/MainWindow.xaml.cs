@@ -23,6 +23,10 @@ public partial class MainWindow : Window
     private const int HistoryLimit = 30;
     private readonly FileInventoryScanner _fileScanner = new();
     private readonly WindowsDefenderReader _defenderReader = new();
+    private readonly WindowsProcessExplorer _processExplorer = new();
+    private ProcessExplorerSnapshot? _explorerSnapshot;
+    private CancellationTokenSource? _explorerCancellation;
+    private bool _noticeFilter;
     private CancellationTokenSource? _defenderCancellation;
     private readonly List<ScanHistoryRow> _scanHistory = new();
     private CancellationTokenSource? _scanCancellation;
@@ -65,6 +69,7 @@ public partial class MainWindow : Window
         _shutdown.Cancel();
         _scanCancellation?.Cancel();
         _defenderCancellation?.Cancel();
+        _explorerCancellation?.Cancel();
         if (!_sampling) _shutdown.Dispose();
     }
 
@@ -113,11 +118,12 @@ public partial class MainWindow : Window
             "Scan center" => (ScanPage, "Fingerprint approved local files and inspect inventory observations."),
             "Threat center" => (ThreatPage, "Read Microsoft Defender protection status and recorded detections."),
             "Device health" => (HealthPage, "Monitor local system performance and running processes."),
+            "Process explorer" => (ProcessExplorerPage, "Inspect running processes and their local executable files."),
             "AI assistant" => (AssistantPage, "Understand evidence and remediation guidance."),
             "Settings" => (SettingsPage, "Review application privacy, permissions and version."),
             _ => (OverviewPage, "Review the device and available security features.")
         };
-        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, AssistantPage, SettingsPage })
+        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, AssistantPage, SettingsPage })
             pane.Visibility = ReferenceEquals(pane, target) ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
         PageSubtitle.Text = subtitle;
@@ -494,6 +500,147 @@ public partial class MainWindow : Window
         public string Time => DisplayDate(Record.InitialDetectionTime);
         public string Status => Display(Record.StatusCode);
         public string Action => YesNo(Record.ActionSuccess);
+    }
+
+    private async void RefreshExplorer_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _explorerCancellation is not null) return;
+        var cancellation = new CancellationTokenSource();
+        _explorerCancellation = cancellation;
+        SetExplorerBusy(true);
+        ExplorerStatus.Text = "Collecting process snapshot…";
+        try
+        {
+            _explorerSnapshot = await Task.Run(() => _processExplorer.Capture(cancellation.Token));
+            if (_closed) return;
+            var snapshot = _explorerSnapshot;
+            ExplorerTotal.Text = snapshot.EnumeratedCount.ToString("N0");
+            ExplorerRows.Text = snapshot.Entries.Count.ToString("N0");
+            ExplorerNotices.Text = snapshot.Entries.Count(p => p.HasResourceNotice).ToString("N0");
+            ExplorerStatus.Text = $"Snapshot {snapshot.CapturedAt.LocalDateTime:T}"
+                + (snapshot.Truncated ? " · Limited to first 1,000 enumerated processes" : "")
+                + " · CPU requires previous matching sample";
+            ExplorerInspectionDetails.Text = "Select a row to investigate its executable.";
+            ApplyExplorerFilter();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!_closed) ExplorerStatus.Text = $"Process snapshot unavailable ({ex.GetType().Name}); earlier rows may be stale.";
+        }
+        finally { EndExplorerOperation(cancellation); }
+    }
+
+    private void ProcessFilter_Changed(object sender, TextChangedEventArgs e) => ApplyExplorerFilter();
+
+    private void ToggleNoticeFilter_Click(object sender, RoutedEventArgs e)
+    {
+        _noticeFilter = !_noticeFilter;
+        ProcessNoticeFilter.Content = _noticeFilter ? "Show all processes" : "Show resource notices only";
+        ApplyExplorerFilter();
+    }
+
+    private void ApplyExplorerFilter()
+    {
+        if (_explorerSnapshot is null || ProcessSearchBox is null || ExplorerGrid is null) return;
+        string search = ProcessSearchBox.Text.Trim();
+        var selection = (_explorerSnapshot.Entries
+            .Where(p => !_noticeFilter || p.HasResourceNotice)
+            .Where(p => search.Length == 0 || p.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || p.ProcessId.ToString().Contains(search, StringComparison.Ordinal))
+            .Select(p => new ExplorerRow(p))).ToArray();
+        ExplorerGrid.ItemsSource = selection;
+        ExplorerFilterCount.Text = $"{selection.Length:N0} of {_explorerSnapshot.Entries.Count:N0} loaded rows";
+        if (ExplorerGrid.SelectedItem is null && ExplorerSelectedTitle is not null)
+        {
+            ExplorerSelectedTitle.Text = "No process selected";
+            ExplorerSelectedSubtitle.Text = "Select a process with an available start identity.";
+            InspectProcessButton.IsEnabled = false;
+            ExplorerInspectionDetails.Text = "Select a row to investigate its executable.";
+        }
+    }
+
+    private void Explorer_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (InspectProcessButton is null || ExplorerInspectionDetails is null) return;
+        if (ExplorerGrid.SelectedItem is ExplorerRow row)
+        {
+            ExplorerSelectedTitle.Text = $"{row.Name} · PID {row.Pid}";
+            ExplorerSelectedSubtitle.Text = row.Entry.StartUtcTicks.HasValue
+                ? "Start identity available; can request an on-disk inspection."
+                : "Start identity unavailable; executable inspection is disabled for this row.";
+            ExplorerInspectionDetails.Text = $"CPU share: {row.Cpu} · Working set: {row.Memory}"
+                + $"{Environment.NewLine}Resource notice: {row.Notice}"
+                + $"{Environment.NewLine}Inspect executable to request its path, SHA-256 fingerprint and Authenticode status.";
+            InspectProcessButton.IsEnabled = row.Entry.StartUtcTicks.HasValue && _explorerCancellation is null;
+        }
+        else
+        {
+            ExplorerSelectedTitle.Text = "No process selected";
+            ExplorerSelectedSubtitle.Text = "Select an identifiable process.";
+            ExplorerInspectionDetails.Text = "No executable inspection performed.";
+            InspectProcessButton.IsEnabled = false;
+        }
+    }
+
+    private async void InspectProcess_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _explorerCancellation is not null || ExplorerGrid.SelectedItem is not ExplorerRow row ||
+            !row.Entry.StartUtcTicks.HasValue) return;
+        var cancellation = new CancellationTokenSource();
+        _explorerCancellation = cancellation;
+        SetExplorerBusy(true);
+        ExplorerInspectionDetails.Text = $"Inspecting {row.Name} (PID {row.Pid})…";
+        try
+        {
+            var result = await Task.Run(() => _processExplorer.InspectAsync(row.Entry, cancellation.Token));
+            if (_closed) return;
+            var signature = result.Signature;
+            string details = $"{result.Name} · PID {result.ProcessId}"
+                + $"{Environment.NewLine}On-disk path: {Display(result.ExecutablePath)}"
+                + $"{Environment.NewLine}File size: {(result.FileSizeBytes.HasValue ? result.FileSizeBytes.Value.ToString("N0") + " bytes" : "Unavailable")}"
+                + $"{Environment.NewLine}SHA-256: {Display(result.Sha256)}"
+                + $"{Environment.NewLine}Authenticode status: {Display(signature?.Status)}"
+                + $"{Environment.NewLine}Signature type: {Display(signature?.SignatureType)}"
+                + $"{Environment.NewLine}Signer certificate subject: {Display(signature?.SignerSubject)}"
+                + $"{Environment.NewLine}Provider message: {Display(signature?.StatusMessage)}"
+                + $"{Environment.NewLine}{Environment.NewLine}{result.Note}";
+            if (signature?.Status is "HashMismatch" or "NotTrusted" or "NotSigned")
+                details += $"{Environment.NewLine}Review the source and publisher before trusting the file; use Windows Security to investigate. This status alone does not establish malware.";
+            ExplorerInspectionDetails.Text = details;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!_closed) ExplorerInspectionDetails.Text = $"Inspection unavailable ({ex.GetType().Name}).";
+        }
+        finally { EndExplorerOperation(cancellation); }
+    }
+
+    private void SetExplorerBusy(bool busy)
+    {
+        RefreshExplorerButton.IsEnabled = !busy;
+        ProcessSearchBox.IsEnabled = !busy;
+        ProcessNoticeFilter.IsEnabled = !busy;
+        ExplorerGrid.IsEnabled = !busy;
+        InspectProcessButton.IsEnabled = !busy && ExplorerGrid.SelectedItem is ExplorerRow row && row.Entry.StartUtcTicks.HasValue;
+    }
+
+    private void EndExplorerOperation(CancellationTokenSource cancellation)
+    {
+        _explorerCancellation = null;
+        cancellation.Dispose();
+        if (!_closed) SetExplorerBusy(false);
+    }
+
+    public sealed record ExplorerRow(ProcessExplorerEntry Entry)
+    {
+        public string Name => Entry.Name;
+        public int Pid => Entry.ProcessId;
+        public string Cpu => FormatPercent(Entry.CpuPercent);
+        public string Memory => Entry.WorkingSetBytes.HasValue ? $"{Entry.WorkingSetBytes.Value / 1048576.0:F1} MiB" : "—";
+        public string Notice => Entry.HasResourceNotice ? "High usage" :
+            Entry.CpuPercent is null && Entry.WorkingSetBytes is null ? "Unknown" : "None observed";
     }
 
     private async Task SampleAsync()
