@@ -129,7 +129,7 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.11.0 · Read-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.12.0 · Read-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -146,6 +146,7 @@
                     <Button Content="Security assessment" Tag="Security assessment" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="AI assistant" Tag="AI assistant" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Guided remediation" Tag="Guided remediation" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
+                    <Button Content="Reports &amp; history" Tag="Reports and history" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Settings" Tag="Settings" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                 </StackPanel>
                 </ScrollViewer>
@@ -1307,12 +1308,124 @@
                         </Border>
                     </StackPanel>
 
+                    <StackPanel x:Name="HistoryPage" Visibility="Collapsed">
+                        <Border Style="{StaticResource Card}" Background="#192D2E" Padding="22">
+                            <StackPanel>
+                                <TextBlock Text="Reports and history" FontSize="24" FontWeight="SemiBold"/>
+                                <TextBlock Text="Save reduced assessments, file inventory counters and checklist progress locally. No automatic logging, raw files or AI conversation are stored." Style="{StaticResource MutedText}" Margin="0,8,0,12"/>
+                                <WrapPanel>
+                                    <Button x:Name="HistorySaveAssessmentButton" Content="Save current assessment" Click="HistorySaveAssessment_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                    <Button x:Name="HistorySaveInventoryButton" Content="Save last file inventory" Click="HistorySaveInventory_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                                    <Button x:Name="HistoryRefreshButton" Content="Reload history" Click="HistoryRefresh_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"/>
+                                </WrapPanel>
+                                <TextBlock Text="Approved remediation checklist" Style="{StaticResource Caption}" Margin="0,8,0,4"/>
+                                <ComboBox x:Name="HistoryPlanBox" DisplayMemberPath="Label" SelectedValuePath="Id" Foreground="#15232D" Background="#E4EDF4" Padding="8,6" Margin="0,0,0,8"/>
+                                <Button x:Name="HistorySavePlanButton" Content="Save checklist progress" Click="HistorySavePlan_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}"/>
+                                <TextBlock x:Name="HistoryStatus" Text="Local history is not loaded." Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <UniformGrid Columns="3" Margin="0,14,0,0">
+                            <Border Style="{StaticResource Card}" Margin="0,0,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Saved assessments" Style="{StaticResource Caption}"/>
+                                    <TextBlock x:Name="HistoryAssessmentCount" Text="—" FontSize="24" FontWeight="SemiBold" Foreground="#89DCC5" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Saved inventories" Style="{StaticResource Caption}"/>
+                                    <TextBlock x:Name="HistoryInventoryCount" Text="—" FontSize="24" FontWeight="SemiBold" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="6,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Saved checklist summaries" Style="{StaticResource Caption}"/>
+                                    <TextBlock x:Name="HistoryRemediationCount" Text="—" FontSize="24" FontWeight="SemiBold" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <TextBlock Text="Saved assessment observations" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Latest eight saved assessments · bar shows number of grouped observation rules (0–10), not risk or malware count. Compare coverage as well as the counts." Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+                                <TextBlock x:Name="HistoryTrendEmpty" Text="No saved assessments yet." Style="{StaticResource Caption}"/>
+                                <ItemsControl x:Name="HistoryTrendList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,5">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="140"/><ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding When}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <ProgressBar Minimum="0" Maximum="10" Height="8" Value="{Binding Total, Mode=OneWay}" Foreground="#54DEB1" Background="#253342"/>
+                                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="Saved reports" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <WrapPanel Margin="0,0,0,8">
+                            <ComboBox x:Name="HistoryFilterBox" SelectedIndex="0" SelectionChanged="HistoryFilter_SelectionChanged" Foreground="#15232D" Background="#E4EDF4" Padding="8,6" Width="175" Margin="0,0,8,6">
+                                <ComboBoxItem Content="All summaries"/>
+                                <ComboBoxItem Content="Security assessment"/>
+                                <ComboBoxItem Content="File inventory"/>
+                                <ComboBoxItem Content="Remediation review"/>
+                            </ComboBox>
+                            <Button x:Name="HistoryCsvButton" Content="Export CSV" Click="HistoryCsv_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                            <Button x:Name="HistoryHtmlButton" Content="Export HTML" Click="HistoryHtml_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="HistoryListCaption" Text="No saved records loaded." Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                        <Border Style="{StaticResource Card}" Padding="8">
+                            <ListBox x:Name="HistoryList" SelectionChanged="HistoryList_SelectionChanged" Background="#19222E" Foreground="#ECF2F9" BorderThickness="0" Height="280" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="Padding" Value="10,5"/>
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#284B45"/></Trigger></Style.Triggers>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="4,5">
+                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="HistoryDetailTitle" Text="Select a saved summary" FontSize="17" FontWeight="SemiBold"/>
+                                <TextBox x:Name="HistoryDetail" Text="No saved record selected." IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#121B24" Foreground="#CBD9E5" BorderBrush="#293748" Padding="10" Height="155" Margin="0,9,0,0"/>
+                                <Button x:Name="HistoryDeleteButton" Content="Remove selected summary" Click="HistoryDelete_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Local retention and privacy" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Up to 250 explicitly saved summaries are retained in %LOCALAPPDATA%\SentinelAI\history-v1.db. The oldest summaries are removed when the cap is reached. SQLite is not encrypted by this app. Exports are separate files that you control." Style="{StaticResource MutedText}"/>
+                                <TextBlock Text="Removing entries does not erase backups, copies or exports, and is not a forensic wipe. Historical observations do not prove device safety or successful remediation." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                                <Button x:Name="HistoryClearButton" Content="Clear saved history" Click="HistoryClear_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,12,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
                     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
                         <TextBlock Text="Privacy and permissions" Style="{StaticResource SectionTitle}"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-first operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Assessment and module snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Optional cloud AI sends the explicitly approved request preview to Groq, including the typed question and limited rule and coverage labels. API key, conversation and guided review checklists remain in memory for this session; Groq may process approved text under its own terms. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Assessment and module snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Optional cloud AI sends the explicitly approved request preview to Groq, including the typed question and limited rule and coverage labels. API key, conversation and active guided review checklists remain in memory for this session; explicitly saved reduced reports are kept locally in SQLite; Groq may process approved text under its own terms. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
@@ -1322,8 +1435,8 @@
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.11.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Local assessment, security assistant and guided review · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="SentinelAI 0.12.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Local assessment, security assistant, guided review and reports · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>
