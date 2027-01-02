@@ -129,7 +129,7 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.8.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.9.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -143,6 +143,7 @@
                     <Button Content="Network monitor" Tag="Network monitor" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Startup review" Tag="Startup review" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <TextBlock Text="INTELLIGENCE" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="13,24,0,9"/>
+                    <Button Content="Security assessment" Tag="Security assessment" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="AI assistant" Tag="AI assistant" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Settings" Tag="Settings" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                 </StackPanel>
@@ -169,7 +170,7 @@
                     <Border Grid.Column="1" BorderBrush="#3D4446" BorderThickness="1" Background="#242A2B" CornerRadius="18" Padding="11,7" VerticalAlignment="Center" Margin="12,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Fill="#E6B879" Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="Not assessed" FontSize="12" Foreground="#F5CF99" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="Local-only" FontSize="12" Foreground="#F5CF99" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -186,10 +187,11 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,15,0">
                                     <TextBlock Text="SECURITY OVERVIEW" Foreground="#89DCC5" FontSize="12" FontWeight="SemiBold"/>
-                                    <TextBlock Text="Your device has not been assessed" FontSize="26" FontWeight="SemiBold" Margin="0,11,0,8"/>
-                                    <TextBlock Text="Local file inventory and monitoring are available. Read Microsoft Defender status and recorded detections from the Threat center. SentinelAI is not a standalone antivirus." Foreground="#B6C7C8" MaxWidth="550" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="Review your device evidence" FontSize="26" FontWeight="SemiBold" Margin="0,11,0,8"/>
+                                    <TextBlock Text="Review Defender records, approved file inventory and other local observations in Security assessment. SentinelAI is not a standalone antivirus." Foreground="#B6C7C8" MaxWidth="550" HorizontalAlignment="Left"/>
                                     <WrapPanel Margin="0,19,0,0">
-                                        <Button Content="Open scan center" Click="OpenScan_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                        <Button Content="Open assessment" Click="OpenAssessment_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                        <Button Content="Open scan center" Click="OpenScan_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
                                         <Button Content="Review Defender" Click="OpenThreat_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"/>
                                     </WrapPanel>
                                 </StackPanel>
@@ -1013,6 +1015,125 @@
                         <TextBlock Text="Up to 500 rows per source. Current user and machine Run/RunOnce views, two Startup folders and two local Windows providers are covered. This is a limited inventory, not a complete persistence or malware assessment." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
                     </StackPanel>
 
+                    <StackPanel x:Name="AssessmentPage" Visibility="Collapsed">
+                        <Border Style="{StaticResource Card}" Background="#192D2E">
+                            <StackPanel>
+                                <TextBlock Text="Evidence assessment" FontSize="23" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="AssessmentHeadline" Text="Build an assessment from available observations" FontSize="19" FontWeight="SemiBold" Margin="0,12,0,0"/>
+                                <TextBlock x:Name="AssessmentTimestamp" Text="No assessment generated." Style="{StaticResource Caption}" Margin="0,5,0,0"/>
+                                <TextBlock Text="Uses retained module snapshots from this session. Refresh the relevant modules first. Review priority is not a malware probability or a device security score." Style="{StaticResource MutedText}" Margin="0,10,0,0"/>
+                                <WrapPanel Margin="0,14,0,0">
+                                    <Button Content="Re-evaluate observations" Click="EvaluateAssessment_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                    <Button Content="Review Defender" Click="OpenThreat_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                                    <Button Content="Open Windows Security" Click="OpenWindowsSecurity_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <UniformGrid Columns="2" Margin="0,12,0,0">
+                            <Border Style="{StaticResource Card}" Margin="0,0,6,6">
+                                <StackPanel>
+                                    <TextBlock Text="Urgent review" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="AssessmentUrgentCount" Text="—" FontSize="27" FontWeight="SemiBold" Foreground="#F5B1A8" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="6,0,0,6">
+                                <StackPanel>
+                                    <TextBlock Text="Review recommendations" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="AssessmentReviewCount" Text="—" FontSize="27" FontWeight="SemiBold" Foreground="#E6B879" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="0,6,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Context observations" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="AssessmentContextCount" Text="—" FontSize="27" FontWeight="SemiBold" Foreground="#9ECBC8" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="6,6,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Usable module snapshots" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="AssessmentCoverageCount" Text="—" FontSize="27" FontWeight="SemiBold" Foreground="#89DCC5" Margin="0,4,0,0"/>
+                                    <TextBlock Text="Includes limited sources" Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <TextBlock Text="Prioritized observations" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <WrapPanel Margin="0,0,0,10">
+                            <Button x:Name="AssessmentFilterButton" Content="Priority: All" Click="CycleAssessmentFilter_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                            <TextBlock x:Name="AssessmentFindingCount" Text="Evaluate observations to view findings." Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                        </WrapPanel>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="AssessmentFindingGrid" Height="235" AutoGenerateColumns="False" IsReadOnly="True" SelectionChanged="AssessmentFinding_SelectionChanged"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9" RowBackground="#19222E"
+                                      AlternatingRowBackground="#17202A" BorderThickness="0" RowHeight="34"
+                                      EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Review priority" Binding="{Binding Priority}" Width="125"/>
+                                    <DataGridTextColumn Header="Observation" Binding="{Binding Title}" Width="325"/>
+                                    <DataGridTextColumn Header="Evidence type" Binding="{Binding Kind}" Width="170"/>
+                                    <DataGridTextColumn Header="Source" Binding="{Binding Module}" Width="145"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="AssessmentSelectedTitle" Text="Select an observation" FontSize="17" FontWeight="SemiBold"/>
+                                <TextBox x:Name="AssessmentSelectedDetail" Text="Evidence and review guidance appear here. No system changes are made."
+                                         IsReadOnly="True" TextWrapping="Wrap" Background="#121B24" Foreground="#CBD9E5"
+                                         BorderBrush="#293748" BorderThickness="1" Padding="10" Margin="0,10,0,0"
+                                         AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MinHeight="125" MaxHeight="300"/>
+                                <Button x:Name="AssessmentSourceButton" Content="Open source module" IsEnabled="False" Click="OpenAssessmentSource_Click"
+                                        Style="{StaticResource SecondaryButton}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="Evidence coverage" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <TextBlock Text="Available means readable within the feature's limited scope, not comprehensive protection. Old snapshots are excluded from current findings; stale active Defender records retain an explicit review reminder." Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+                        <ItemsControl x:Name="AssessmentCoverageList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Module}" FontWeight="SemiBold"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding State}" FontWeight="SemiBold" Foreground="#89DCC5" Margin="12,0,0,0"/>
+                                            </Grid>
+                                            <TextBlock Text="{Binding Timestamp}" Style="{StaticResource Caption}" Margin="0,5,0,0"/>
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource MutedText}" Margin="0,6,0,0"/>
+                                            <Button Content="Open module" Tag="{Binding Module}" Click="OpenCoverageSource_Click" Style="{StaticResource SecondaryButton}" Margin="0,10,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="Review windows: 15 minutes for manual snapshots, 30 minutes for file inventory, 30 seconds for health. These are local policy choices, not standards or guarantees. Refresh the assessment after collecting new data." Style="{StaticResource Caption}" Margin="0,3,0,0"/>
+                    </StackPanel>
+
                     <StackPanel x:Name="AssistantPage" Visibility="Collapsed">
                         <Border Style="{StaticResource Card}" Background="#192B33" Padding="25">
                             <StackPanel>
@@ -1038,7 +1159,7 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-only operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Network and startup snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Assessment and module snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
@@ -1048,8 +1169,8 @@
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.8.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Windows monitoring, startup review, network metadata, process intelligence, file inventory and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="SentinelAI 0.9.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Local security assessment, Windows monitoring and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>
