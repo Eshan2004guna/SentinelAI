@@ -76,6 +76,9 @@ public partial class MainWindow : Window
         RefreshIdentity();
         _timer.Tick += Timer_Tick;
         Loaded += Window_Loaded;
+        StateChanged += BackgroundWindowStateChanged;
+        RefreshPermissionStatus();
+        UpdateBackgroundControls();
         Closed += Window_Closed;
         DrawChart(CpuChart, _cpuHistory, Brushes.MediumAquamarine);
         DrawChart(MemoryChart, _memoryHistory, Brushes.LightSkyBlue);
@@ -84,13 +87,15 @@ public partial class MainWindow : Window
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         Loaded -= Window_Loaded;
-        _timer.Start();
-        await SampleAsync();
+        _monitoringReady = true;
+        await SynchronizeMonitoringAsync();
     }
 
     private void Window_Closed(object? sender, EventArgs e)
     {
         _closed = true;
+        StateChanged -= BackgroundWindowStateChanged;
+        DisposeTray();
         _timer.Stop();
         _timer.Tick -= Timer_Tick;
         _shutdown.Cancel();
@@ -121,28 +126,9 @@ public partial class MainWindow : Window
 
     private async void ToggleMonitoring_Click(object sender, RoutedEventArgs e)
     {
-        _generation++;
-        _paused = !_paused;
-        PauseButton.Content = _paused ? "Resume" : "Pause";
-        RefreshButton.IsEnabled = !_paused;
-        if (_paused)
-        {
-            _timer.Stop();
-            MonitoringStatus.Text = "Paused · showing last available sample";
-            OverviewLive.Text = "System monitoring paused. Open device health to resume.";
-            return;
-        }
-
-        _resetBaselines = true;
-        _assessmentHealth = null;
-        _cpuHistory.Clear();
-        _memoryHistory.Clear();
-        DrawChart(CpuChart, _cpuHistory, Brushes.MediumAquamarine);
-        DrawChart(MemoryChart, _memoryHistory, Brushes.LightSkyBlue);
-        MonitoringStatus.Text = "Resuming · waiting for measurements";
-        OverviewLive.Text = "Waiting for resumed system measurements…";
-        _timer.Start();
-        await SampleAsync();
+        _monitorSession.SetIntent(_monitorSession.Intent == MonitoringIntent.Running
+            ? MonitoringIntent.Paused : MonitoringIntent.Running);
+        await SynchronizeMonitoringAsync();
     }
 
     private void SelectPage(string page)
@@ -178,6 +164,7 @@ public partial class MainWindow : Window
         if (page == "AI assistant") RefreshAssistantEvidence();
         if (page == "Guided remediation") RefreshRemediationQueue();
         if (page == "Reports and history") EnterHistoryPage();
+        if (page == "Settings") RefreshPermissionStatus();
     }
 
     private void RefreshIdentity()
@@ -1863,7 +1850,11 @@ public partial class MainWindow : Window
         {
             var snapshot = await Task.Run(() => _monitor.Capture(reset, _shutdown.Token));
             if (!_closed && !_paused && generation == _generation)
-                RenderSnapshot(snapshot);
+            {
+                _assessmentHealth = snapshot;
+                ObserveResourceNotices(snapshot);
+                if (!_monitorSession.BackgroundActive) RenderSnapshot(snapshot);
+            }
         }
         catch (OperationCanceledException) when (_closed) { }
         catch (Exception ex)
@@ -1872,6 +1863,7 @@ public partial class MainWindow : Window
             if (!_closed && !_paused && generation == _generation)
             {
                 _assessmentHealth = null;
+                _resourceNotices.ResetContinuity();
                 MonitoringStatus.Text = $"Measurement unavailable ({ex.GetType().Name}); retrying. Last values may be stale.";
                 OverviewLive.Text = "A monitoring sample was unavailable.";
             }
@@ -1886,7 +1878,7 @@ public partial class MainWindow : Window
     private void RenderSnapshot(MonitoringSnapshot sample)
     {
         _assessmentHealth = sample;
-        MonitoringStatus.Text = "Live · refreshes every 3 seconds";
+        MonitoringStatus.Text = $"Live · refreshes every {_monitorSession.Interval.TotalSeconds:0} seconds";
         HealthTimestamp.Text = $"Last sample: {sample.CapturedAt.LocalDateTime:T}";
         CpuValue.Text = FormatPercent(sample.CpuPercent);
         MemoryValue.Text = FormatPercent(sample.MemoryUsedPercent);

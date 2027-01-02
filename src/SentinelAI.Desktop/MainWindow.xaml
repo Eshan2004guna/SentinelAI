@@ -127,9 +127,9 @@
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
+                            <TextBlock x:Name="SidebarMonitoring" Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.12.0 · Read-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.13.0 · Read-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -1426,16 +1426,42 @@
                             <StackPanel>
                                 <TextBlock Text="Local-first operation" FontWeight="SemiBold"/>
                                 <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Assessment and module snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Optional cloud AI sends the explicitly approved request preview to Groq, including the typed question and limited rule and coverage labels. API key, conversation and active guided review checklists remain in memory for this session; explicitly saved reduced reports are kept locally in SQLite; Groq may process approved text under its own terms. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
-                                <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
-                                <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
-                                <TextBlock Text="Background service" FontWeight="SemiBold"/>
-                                <TextBlock Text="Not installed. Read-only monitoring and user-initiated scans run only while the application is open. No background service is installed." Style="{StaticResource MutedText}" Margin="0,5,0,0"/>
+                                <TextBlock Text="Current Windows permission context" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="PermissionRoleText" Text="Not checked" Foreground="#89DCC5" Margin="0,6,0,4" FontWeight="SemiBold"/>
+                                <TextBlock Text="The current token is checked without requesting elevation. This is not a list of every effective permission. Individual providers and files can still be unavailable. Run SentinelAI as a standard user whenever possible." Style="{StaticResource MutedText}" Margin="0,0,0,9"/>
+                                <Button Content="Refresh permission context" Click="RefreshPermission_Click" Style="{StaticResource SecondaryButton}"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Session monitoring" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock x:Name="BackgroundStatus" Text="Foreground monitoring" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="BackgroundDetail" Text="Local measurements while the window is visible." Style="{StaticResource MutedText}" Margin="0,7,0,12"/>
+                                <WrapPanel>
+                                    <Button x:Name="SettingsPauseButton" Content="Pause" Click="ToggleMonitoring_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,8"/>
+                                    <Button x:Name="StopMonitoringButton" Content="Stop monitoring" Click="StopMonitoring_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8"/>
+                                </WrapPanel>
+                                <TextBlock Text="Pause retains the last displayed values as stale; Stop clears the active health snapshot and charts. An in-flight sample may finish, but its result is discarded. Manual inventory and reports remain available." Style="{StaticResource Caption}"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Optional system tray" FontWeight="SemiBold" FontSize="17"/>
+                                <TextBlock Text="Off at every launch. Enable for this session only to keep read-only CPU, memory, disk and process monitoring active while minimized or hidden (refresh about every 10 seconds). No service, auto-start, files, network queries or cloud AI are scheduled by this mode." Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <WrapPanel>
+                                    <Button x:Name="TrayConsentButton" Content="Enable session tray" Click="TrayConsent_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,8"/>
+                                    <Button x:Name="MinimizeToTrayButton" Content="Minimize to tray" Click="MinimizeToTray_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8"/>
+                                </WrapPanel>
+                                <CheckBox x:Name="ResourceAlertsBox" Content="Allow local resource notifications" IsEnabled="False" Foreground="#ECF2F9" Checked="ResourceAlerts_Changed" Unchecked="ResourceAlerts_Changed" Margin="0,9,0,6"/>
+                                <TextBlock Text="While minimized or hidden, Windows notifications may appear after five consecutive high readings (90% or above). Missing readings are excluded. Notices are rate-limited and are not malware detections. Windows may suppress notifications." Style="{StaticResource Caption}"/>
+                                <TextBlock x:Name="BackgroundNotice" Text="No resource notification recorded this session." Style="{StaticResource MutedText}" Margin="0,10,0,0"/>
+                                <TextBlock Text="Restore or exit using the tray icon (including the hidden-icons menu). Closing the window or choosing Exit closes SentinelAI. Tray consent and notices are not saved." Style="{StaticResource Caption}" Margin="0,12,0,0"/>
                             </StackPanel>
                         </Border>
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.12.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="SentinelAI 0.13.0" FontSize="18" FontWeight="SemiBold"/>
                                 <TextBlock Text="Local assessment, security assistant, guided review and reports · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
