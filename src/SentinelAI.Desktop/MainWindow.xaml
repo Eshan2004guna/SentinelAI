@@ -129,7 +129,7 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.7.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.8.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -141,6 +141,7 @@
                     <Button Content="Device health" Tag="Device health" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Process explorer" Tag="Process explorer" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Network monitor" Tag="Network monitor" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
+                    <Button Content="Startup review" Tag="Startup review" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <TextBlock Text="INTELLIGENCE" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="13,24,0,9"/>
                     <Button Content="AI assistant" Tag="AI assistant" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Settings" Tag="Settings" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
@@ -871,6 +872,147 @@
                         <TextBlock Text="Received and sent are cumulative adapter IP-statistics counters, not live bandwidth or per-process traffic. Counters can reset. A dash means unavailable." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
                     </StackPanel>
 
+                    <StackPanel x:Name="StartupPage" Visibility="Collapsed">
+                        <Border Style="{StaticResource Card}" Background="#192D2E">
+                            <StackPanel>
+                                <TextBlock Text="Startup and persistence review" FontSize="23" FontWeight="SemiBold"/>
+                                <TextBlock Text="Review local startup registrations, folder entries, scheduled task names/status and Windows services. Inventory entries do not establish that a program has run or that it is malicious." Style="{StaticResource MutedText}" Margin="0,8,0,0"/>
+                                <WrapPanel Margin="0,15,0,0">
+                                    <Button x:Name="RefreshStartupButton" Content="Read startup inventory" Click="RefreshStartup_Click" Style="{StaticResource ActionButton}"/>
+                                    <Button x:Name="CancelStartupButton" Content="Cancel" Click="CancelStartup_Click" Style="{StaticResource SecondaryButton}" IsEnabled="False" Margin="10,0,0,0"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="StartupStatus" Text="No startup snapshot yet." Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <UniformGrid Columns="2" Margin="0,12,0,0">
+                            <Border Style="{StaticResource Card}" Margin="0,0,6,6">
+                                <StackPanel>
+                                    <TextBlock Text="Registry registrations" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="StartupRegistryCount" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,5,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="6,0,0,6">
+                                <StackPanel>
+                                    <TextBlock Text="Startup folder items" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="StartupFolderCount" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,5,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="0,6,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Scheduled tasks" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="StartupTaskCount" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,5,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="6,6,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Windows services" Style="{StaticResource MutedText}"/>
+                                    <TextBlock x:Name="StartupServiceCount" Text="—" FontSize="25" FontWeight="SemiBold" Margin="0,5,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                        <TextBlock Text="Counts refer to retained rows. A dash means unavailable; an asterisk means partial coverage. See source status below." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                        <TextBlock Text="Inventory" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <TextBlock Text="Search name, category, location, state or executable candidate" Style="{StaticResource Caption}" Margin="0,0,0,5"/>
+                        <TextBox x:Name="StartupSearchBox" TextChanged="StartupFilter_Changed" Background="#19222E" Foreground="#ECF2F9"
+                                 BorderBrush="#394B5D" Padding="9,7" FontSize="14"/>
+                        <WrapPanel Margin="0,10,0,10">
+                            <Button x:Name="StartupCategoryButton" Content="Category: All" Click="CycleStartupCategory_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                            <Button x:Name="StartupUnresolvedButton" Content="Show unresolved targets only" Click="ToggleStartupUnresolved_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="StartupFilterCount" Text="Refresh to load entries." Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="StartupGrid" Height="290" AutoGenerateColumns="False" IsReadOnly="True" SelectionChanged="Startup_SelectionChanged"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9" RowBackground="#19222E"
+                                      AlternatingRowBackground="#17202A" BorderThickness="0" RowHeight="34"
+                                      EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="130"/>
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="190"/>
+                                    <DataGridTextColumn Header="State" Binding="{Binding State}" Width="110"/>
+                                    <DataGridTextColumn Header="Executable candidate" Binding="{Binding TargetText}" Width="250"/>
+                                    <DataGridTextColumn Header="Location / display name" Binding="{Binding Location}" Width="245"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <TextBlock Text="Entry investigation" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock x:Name="StartupSelectedTitle" Text="No entry selected" FontSize="17" FontWeight="SemiBold"/>
+                                <TextBox x:Name="StartupDetails" Text="Select an entry to review its metadata."
+                                         IsReadOnly="True" TextWrapping="Wrap" Background="#121B24" Foreground="#CBD9E5"
+                                         BorderBrush="#293748" BorderThickness="1" Padding="10" Margin="0,10,0,0"
+                                         AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MinHeight="120" MaxHeight="300"/>
+                                <Button x:Name="InspectStartupButton" Content="Inspect candidate executable" IsEnabled="False" Click="InspectStartup_Click"
+                                        Style="{StaticResource ActionButton}" Margin="0,12,0,0"/>
+                                <TextBlock Text="Eligible explicit local EXE candidates only, up to 64 MiB. No command execution, shortcut resolution, service changes, or task changes. Publisher validity alone is not a malware verdict." Style="{StaticResource Caption}" Margin="0,9,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Source coverage" Style="{StaticResource SectionTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                            <DataGrid x:Name="StartupSourceGrid" Height="260" AutoGenerateColumns="False" IsReadOnly="True"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                      CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="#293748" Background="#19222E" Foreground="#ECF2F9" RowBackground="#19222E"
+                                      AlternatingRowBackground="#17202A" BorderThickness="0" RowHeight="34"
+                                      EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="#253342"/>
+                                        <Setter Property="Foreground" Value="#B7C6D5"/>
+                                        <Setter Property="Padding" Value="10,10"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Padding" Value="9,0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter Property="Background" Value="#284B45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Source" Binding="{Binding Name}" Width="260"/>
+                                    <DataGridTextColumn Header="Rows" Binding="{Binding Count}" Width="75"/>
+                                    <DataGridTextColumn Header="Coverage" Binding="{Binding Coverage}" Width="125"/>
+                                    <DataGridTextColumn Header="Skipped" Binding="{Binding Skipped}" Width="80"/>
+                                    <DataGridTextColumn Header="Note" Binding="{Binding Note}" Width="280"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <TextBlock Text="Up to 500 rows per source. Current user and machine Run/RunOnce views, two Startup folders and two local Windows providers are covered. This is a limited inventory, not a complete persistence or malware assessment." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                    </StackPanel>
+
                     <StackPanel x:Name="AssistantPage" Visibility="Collapsed">
                         <Border Style="{StaticResource Card}" Background="#192B33" Padding="25">
                             <StackPanel>
@@ -896,7 +1038,7 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-only operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata are queried only on request. Network snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Network and startup snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
@@ -906,8 +1048,8 @@
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.7.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Windows monitoring, network metadata, process intelligence, file inventory and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="SentinelAI 0.8.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Windows monitoring, startup review, network metadata, process intelligence, file inventory and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>

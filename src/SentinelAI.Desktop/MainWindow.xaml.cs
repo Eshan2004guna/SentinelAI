@@ -23,6 +23,11 @@ public partial class MainWindow : Window
     private const int HistoryLimit = 30;
     private readonly FileInventoryScanner _fileScanner = new();
     private readonly WindowsDefenderReader _defenderReader = new();
+    private readonly WindowsStartupReader _startupReader = new();
+    private StartupSnapshot? _startupSnapshot;
+    private CancellationTokenSource? _startupCancellation;
+    private string _startupCategory = "All";
+    private bool _startupUnresolvedOnly;
     private readonly WindowsNetworkReader _networkReader = new();
     private NetworkSnapshot? _networkSnapshot;
     private CancellationTokenSource? _networkCancellation;
@@ -76,6 +81,7 @@ public partial class MainWindow : Window
         _defenderCancellation?.Cancel();
         _explorerCancellation?.Cancel();
         _networkCancellation?.Cancel();
+        _startupCancellation?.Cancel();
         if (!_sampling) _shutdown.Dispose();
     }
 
@@ -126,11 +132,12 @@ public partial class MainWindow : Window
             "Device health" => (HealthPage, "Monitor local system performance and running processes."),
             "Process explorer" => (ProcessExplorerPage, "Inspect running processes and their local executable files."),
             "Network monitor" => (NetworkPage, "Review local network endpoints and adapter counters."),
+            "Startup review" => (StartupPage, "Review startup registrations, scheduled tasks and services."),
             "AI assistant" => (AssistantPage, "Understand evidence and remediation guidance."),
             "Settings" => (SettingsPage, "Review application privacy, permissions and version."),
             _ => (OverviewPage, "Review the device and available security features.")
         };
-        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, AssistantPage, SettingsPage })
+        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, StartupPage, AssistantPage, SettingsPage })
             pane.Visibility = ReferenceEquals(pane, target) ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
         PageSubtitle.Text = subtitle;
@@ -812,6 +819,205 @@ public partial class MainWindow : Window
         public string Sent => FormatCounter(Adapter.BytesSent);
         private static string FormatCounter(long? value) => value is >= 0
             ? $"{value.Value / 1048576.0:N2} MiB" : "—";
+    }
+
+    private async void RefreshStartup_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _startupCancellation is not null) return;
+        var cancellation = new CancellationTokenSource();
+        _startupCancellation = cancellation;
+        SetStartupBusy(true);
+        ClearStartupSnapshot();
+        StartupStatus.Text = "Reading startup sources… Native task and service queries have separate 45s limits. Cancel is available.";
+        try
+        {
+            var snapshot = await Task.Run(() => _startupReader.ReadAsync(cancellation.Token));
+            if (_closed) return;
+            cancellation.Token.ThrowIfCancellationRequested();
+            _startupSnapshot = snapshot;
+            StartupRegistryCount.Text = StartupCategoryCount(snapshot, "Registry");
+            StartupFolderCount.Text = StartupCategoryCount(snapshot, "Startup folder");
+            StartupTaskCount.Text = StartupCategoryCount(snapshot, "Scheduled task");
+            StartupServiceCount.Text = StartupCategoryCount(snapshot, "Service");
+            int available = snapshot.Sources.Count(s => s.Available);
+            int partial = snapshot.Sources.Count(s => s.Available && (s.Truncated || s.Skipped > 0));
+            StartupStatus.Text = $"Snapshot {snapshot.CapturedAt.LocalDateTime:T} · {available}/{snapshot.Sources.Count} sources available"
+                + $" · {partial} limited/skipped sources · {snapshot.Entries.Count():N0} retained rows";
+            StartupSourceGrid.ItemsSource = snapshot.Sources.Select(s => new StartupSourceRow(s)).ToArray();
+            ApplyStartupFilter();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!_closed) StartupStatus.Text = "Refresh cancelled; no snapshot retained.";
+        }
+        catch (Exception ex)
+        {
+            if (!_closed)
+            {
+                ClearStartupSnapshot();
+                StartupStatus.Text = $"Startup inventory unavailable ({ex.GetType().Name}).";
+            }
+        }
+        finally { EndStartupOperation(cancellation); }
+    }
+
+    private void ClearStartupSnapshot()
+    {
+        _startupSnapshot = null;
+        StartupGrid.ItemsSource = null;
+        StartupSourceGrid.ItemsSource = null;
+        StartupRegistryCount.Text = StartupFolderCount.Text = StartupTaskCount.Text = StartupServiceCount.Text = "—";
+        StartupFilterCount.Text = "No startup inventory retained.";
+        StartupSelectedTitle.Text = "No entry selected";
+        StartupDetails.Text = "Select an entry to review its metadata.";
+        InspectStartupButton.IsEnabled = false;
+    }
+
+    private static string StartupCategoryCount(StartupSnapshot snapshot, string category)
+    {
+        var sources = snapshot.Sources.Where(s => s.Category == category).ToArray();
+        if (!sources.Any(s => s.Available)) return "—";
+        return sources.Where(s => s.Available).Sum(s => s.Rows.Count).ToString("N0")
+            + (sources.Any(s => !s.Available || s.Truncated || s.Skipped > 0) ? "*" : "");
+    }
+
+    private void StartupFilter_Changed(object sender, TextChangedEventArgs e) => ApplyStartupFilter();
+
+    private void CycleStartupCategory_Click(object sender, RoutedEventArgs e)
+    {
+        _startupCategory = _startupCategory switch
+        {
+            "All" => "Registry", "Registry" => "Startup folder", "Startup folder" => "Scheduled task",
+            "Scheduled task" => "Service", _ => "All"
+        };
+        StartupCategoryButton.Content = $"Category: {_startupCategory}";
+        ApplyStartupFilter();
+    }
+
+    private void ToggleStartupUnresolved_Click(object sender, RoutedEventArgs e)
+    {
+        _startupUnresolvedOnly = !_startupUnresolvedOnly;
+        StartupUnresolvedButton.Content = _startupUnresolvedOnly ? "Show all targets" : "Show unresolved targets only";
+        ApplyStartupFilter();
+    }
+
+    private void ApplyStartupFilter()
+    {
+        if (_startupSnapshot is null || StartupSearchBox is null || StartupGrid is null) return;
+        string search = StartupSearchBox.Text.Trim();
+        var entries = _startupSnapshot.Entries.ToArray();
+        var rows = entries.Where(s => _startupCategory == "All" || s.Category == _startupCategory)
+            .Where(s => !_startupUnresolvedOnly || !s.CanInspect)
+            .Select(s => new StartupRow(s))
+            .Where(s => search.Length == 0 || new[] { s.Category, s.Name, s.Location, s.State, s.TargetText }
+                .Any(value => value.Contains(search, StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+        StartupGrid.ItemsSource = rows;
+        StartupFilterCount.Text = $"{rows.Length:N0} of {entries.Length:N0} retained rows";
+        if (StartupGrid.SelectedItem is null) ShowStartupSelection(null);
+    }
+
+    private void Startup_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (StartupDetails is null || InspectStartupButton is null || StartupGrid is null) return;
+        ShowStartupSelection(StartupGrid.SelectedItem as StartupRow);
+    }
+
+    private void ShowStartupSelection(StartupRow? row)
+    {
+        if (row is null)
+        {
+            StartupSelectedTitle.Text = "No entry selected";
+            StartupDetails.Text = "Select an entry to review its metadata.";
+            InspectStartupButton.IsEnabled = false;
+            return;
+        }
+        StartupSelectedTitle.Text = $"{row.Category} · {row.Name}";
+        StartupDetails.Text = FormatStartupContext(row);
+        InspectStartupButton.IsEnabled = _startupCancellation is null && row.Entry.CanInspect;
+    }
+
+    private static string FormatStartupContext(StartupRow row) =>
+        $"Location: {row.Location}{Environment.NewLine}State: {row.State}"
+        + $"{Environment.NewLine}Candidate EXE: {row.TargetText}{Environment.NewLine}{row.Entry.Context}"
+        + $"{Environment.NewLine}{Environment.NewLine}Verify unfamiliar entries with your trusted security software or the relevant Windows settings. Do not disable a service or task based only on this inventory."
+        + (row.Entry.CanInspect ? $"{Environment.NewLine}Inspect candidate executable to read its fingerprint and signature status."
+            : $"{Environment.NewLine}No unambiguous explicit EXE candidate. This is a coverage limitation, not a threat finding.");
+
+    private async void InspectStartup_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _startupCancellation is not null || StartupGrid.SelectedItem is not StartupRow row ||
+            !row.Entry.CanInspect) return;
+        var cancellation = new CancellationTokenSource();
+        _startupCancellation = cancellation;
+        SetStartupBusy(true);
+        StartupDetails.Text = FormatStartupContext(row) + $"{Environment.NewLine}{Environment.NewLine}Reading file metadata…";
+        try
+        {
+            var result = await Task.Run(() => _startupReader.InspectAsync(row.Entry, cancellation.Token));
+            if (_closed) return;
+            cancellation.Token.ThrowIfCancellationRequested();
+            var sig = result.Signature;
+            StartupDetails.Text = FormatStartupContext(row)
+                + $"{Environment.NewLine}{Environment.NewLine}Inspected path: {Display(result.Path)}"
+                + $"{Environment.NewLine}Size: {(result.Bytes.HasValue ? result.Bytes.Value.ToString("N0") + " bytes" : "Unavailable")}"
+                + $"{Environment.NewLine}SHA-256: {Display(result.Sha256)}"
+                + $"{Environment.NewLine}Authenticode: {Display(sig?.Status)}"
+                + $"{Environment.NewLine}Signer certificate subject: {Display(sig?.SignerSubject)}"
+                + $"{Environment.NewLine}Signature type: {Display(sig?.SignatureType)}"
+                + $"{Environment.NewLine}{Environment.NewLine}{result.Note}";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!_closed) StartupDetails.Text = FormatStartupContext(row) + $"{Environment.NewLine}Inspection cancelled.";
+        }
+        catch (Exception ex)
+        {
+            if (!_closed) StartupDetails.Text = FormatStartupContext(row) + $"{Environment.NewLine}Inspection unavailable ({ex.GetType().Name}).";
+        }
+        finally { EndStartupOperation(cancellation); }
+    }
+
+    private void CancelStartup_Click(object sender, RoutedEventArgs e)
+    {
+        _startupCancellation?.Cancel();
+        CancelStartupButton.IsEnabled = false;
+    }
+
+    private void SetStartupBusy(bool busy)
+    {
+        RefreshStartupButton.IsEnabled = !busy;
+        CancelStartupButton.IsEnabled = busy;
+        StartupSearchBox.IsEnabled = !busy;
+        StartupCategoryButton.IsEnabled = !busy;
+        StartupUnresolvedButton.IsEnabled = !busy;
+        StartupGrid.IsEnabled = !busy;
+        InspectStartupButton.IsEnabled = !busy && StartupGrid.SelectedItem is StartupRow row && row.Entry.CanInspect;
+    }
+
+    private void EndStartupOperation(CancellationTokenSource cancellation)
+    {
+        _startupCancellation = null;
+        cancellation.Dispose();
+        if (!_closed) SetStartupBusy(false);
+    }
+
+    public sealed record StartupRow(StartupEntry Entry)
+    {
+        public string Category => Entry.Category;
+        public string Name => Entry.Name;
+        public string Location => Entry.Location;
+        public string State => Entry.State;
+        public string TargetText => Entry.Target ?? "Unresolved";
+    }
+
+    public sealed record StartupSourceRow(StartupSource Source)
+    {
+        public string Name => Source.Name;
+        public string Count => Source.Available ? Source.Rows.Count.ToString("N0") : "—";
+        public string Coverage => !Source.Available ? "Unavailable" : Source.Truncated || Source.Skipped > 0 ? "Limited" : "Read";
+        public string Skipped => Source.Available ? Source.Skipped.ToString("N0") : "—";
+        public string Note => Source.Note ?? (Source.Truncated ? "Row limit reached" : Source.Skipped > 0 ? "Some entries skipped" : "—");
     }
 
     private async Task SampleAsync()
