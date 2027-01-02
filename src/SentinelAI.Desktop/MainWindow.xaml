@@ -129,7 +129,7 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.10.0 · Read-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.11.0 · Read-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -145,6 +145,7 @@
                     <TextBlock Text="INTELLIGENCE" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="13,24,0,9"/>
                     <Button Content="Security assessment" Tag="Security assessment" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="AI assistant" Tag="AI assistant" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
+                    <Button Content="Guided remediation" Tag="Guided remediation" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                     <Button Content="Settings" Tag="Settings" Click="Navigate_Click" Style="{StaticResource NavButton}"/>
                 </StackPanel>
                 </ScrollViewer>
@@ -1110,6 +1111,8 @@
                                         Style="{StaticResource SecondaryButton}" Margin="0,10,0,0"/>
                                 <Button x:Name="AssessmentExplainButton" Content="Explain with assistant" IsEnabled="False" Click="ExplainAssessmentFinding_Click"
                                         Style="{StaticResource ActionButton}" Margin="0,8,0,0"/>
+                                <Button x:Name="AssessmentRemediationButton" Content="Open review checklist" IsEnabled="False" Click="OpenAssessmentRemediation_Click"
+                                        Style="{StaticResource SecondaryButton}" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>
 
@@ -1201,12 +1204,115 @@
                         </Border>
                     </StackPanel>
 
+                    <StackPanel x:Name="RemediationPage" Visibility="Collapsed">
+                        <Border Style="{StaticResource Card}" Background="#192D2E" Padding="22">
+                            <StackPanel>
+                                <TextBlock Text="Guided remediation" FontSize="24" FontWeight="SemiBold"/>
+                                <TextBlock Text="Follow a manual review plan for assessment observations. Approve the checklist, review each step yourself, then collect a new source snapshot for comparison." Style="{StaticResource MutedText}" Margin="0,8,0,12"/>
+                                <WrapPanel>
+                                    <Button Content="Refresh findings" Click="RefreshRemediation_Click" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                    <Button Content="Open assessment" Click="OpenAssessment_Click" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="RemediationUpdated" Text="Refresh findings to begin." Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <UniformGrid Columns="3" Margin="0,14,0,0">
+                            <Border Style="{StaticResource Card}" Margin="0,0,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Current observations" Style="{StaticResource Caption}"/>
+                                    <TextBlock x:Name="RemediationCurrentCount" Text="—" FontSize="24" FontWeight="SemiBold" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Approved checklists" Style="{StaticResource Caption}"/>
+                                    <TextBlock x:Name="RemediationApprovedCount" Text="0" FontSize="24" FontWeight="SemiBold" Foreground="#89DCC5" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Margin="6,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Steps reviewed" Style="{StaticResource Caption}"/>
+                                    <TextBlock x:Name="RemediationReviewedCount" Text="0 / 0" FontSize="24" FontWeight="SemiBold" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <TextBlock Text="Review queue" Style="{StaticResource SectionTitle}" Margin="0,22,0,12"/>
+                        <Border Style="{StaticResource Card}" Padding="8">
+                            <ListBox x:Name="RemediationQueue" SelectionChanged="RemediationQueue_SelectionChanged"
+                                     Background="#19222E" Foreground="#ECF2F9" BorderThickness="0" Height="230" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Padding" Value="9,7"/>
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Setter Property="Foreground" Value="#ECF2F9"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#284B45"/></Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="4,5">
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="15"/>
+                                            <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
+
+                        <TextBlock Text="Selected review plan" Style="{StaticResource SectionTitle}" Margin="0,22,0,12"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock x:Name="RemediationPlanTitle" Text="Select an observation" FontSize="19" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="RemediationPlanMeta" Text="No plan selected." Style="{StaticResource Caption}" Margin="0,5,0,0"/>
+                                <TextBlock x:Name="RemediationCaution" Text="Checklists are read-only guidance, not completed repairs." Foreground="#F5CF99" Margin="0,10,0,12"/>
+                                <ItemsControl x:Name="RemediationSteps">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#121B24" CornerRadius="6" Padding="11" Margin="0,0,0,7">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Status}" Foreground="#89DCC5" FontSize="12" FontWeight="SemiBold"/>
+                                                    <TextBlock Text="{Binding Description}" FontSize="14" Margin="0,4,0,0"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ProgressBar x:Name="RemediationProgress" Height="5" Minimum="0" Maximum="3" Value="0" Foreground="#54DEB1" Background="#253342" Margin="0,6,0,0"/>
+                                <TextBlock x:Name="RemediationProgressLabel" Text="No approved checklist." Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                                <WrapPanel Margin="0,13,0,0">
+                                    <Button x:Name="RemediationApproveButton" Content="Approve checklist" Click="RemediationApprove_Click" IsEnabled="False" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                    <Button x:Name="RemediationMarkButton" Content="Mark next step reviewed" Click="RemediationMark_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                                    <Button x:Name="RemediationSourceButton" Content="Open source module" Click="RemediationSource_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                                    <Button x:Name="RemediationWindowsButton" Content="Open Windows Security" Click="OpenWindowsSecurity_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6"/>
+                                    <Button x:Name="RemediationResetButton" Content="Reset checklist" Click="RemediationReset_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="RemediationStatus" Text="Approving or reviewing a step does not perform any computer changes." Style="{StaticResource Caption}" Margin="0,5,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="Compare follow-up evidence" Style="{StaticResource SectionTitle}" Margin="0,22,0,12"/>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Complete the checklist, open the original source module and collect a new snapshot. Return here to compare. Recheck uses already collected observations and does not start a scan." Style="{StaticResource MutedText}"/>
+                                <Button x:Name="RemediationRecheckButton" Content="Recheck new evidence" Click="RemediationRecheck_Click" IsEnabled="False" Style="{StaticResource ActionButton}" Margin="0,12,0,9"/>
+                                <TextBlock x:Name="RemediationRecheckTitle" Text="No follow-up comparison" FontWeight="SemiBold" FontSize="17"/>
+                                <TextBlock x:Name="RemediationRecheckDetail" Text="A missing observation is not proof of remediation or device safety." Style="{StaticResource MutedText}" Margin="0,6,0,0"/>
+                                <TextBlock x:Name="RemediationRecheckTime" Text="—" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
                     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
                         <TextBlock Text="Privacy and permissions" Style="{StaticResource SectionTitle}"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Local-first operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Assessment and module snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Optional cloud AI sends the explicitly approved request preview to Groq, including the typed question and limited rule and coverage labels. API key and conversation remain in memory for this session; Groq may process approved text under its own terms. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Assessment and module snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Optional cloud AI sends the explicitly approved request preview to Groq, including the typed question and limited rule and coverage labels. API key, conversation and guided review checklists remain in memory for this session; Groq may process approved text under its own terms. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
@@ -1216,8 +1322,8 @@
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.10.0" FontSize="18" FontWeight="SemiBold"/>
-                                <TextBlock Text="Local security assessment, Windows monitoring and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
+                                <TextBlock Text="SentinelAI 0.11.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="Local assessment, security assistant and guided review · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>
                         </Border>

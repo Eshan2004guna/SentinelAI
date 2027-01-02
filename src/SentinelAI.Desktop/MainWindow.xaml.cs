@@ -21,6 +21,7 @@ namespace SentinelAI.Desktop;
 public partial class MainWindow : Window
 {
     private const int HistoryLimit = 30;
+    private readonly RemediationSession _remediation = new();
     private readonly GroqAssistantClient _assistantClient = new();
     private readonly List<string> _assistantMessages = new();
     private CancellationTokenSource? _assistantCancellation;
@@ -152,10 +153,11 @@ public partial class MainWindow : Window
             "Startup review" => (StartupPage, "Review startup registrations, scheduled tasks and services."),
             "Security assessment" => (AssessmentPage, "Prioritize evidence and review assessment coverage."),
             "AI assistant" => (AssistantPage, "Understand evidence and remediation guidance."),
+            "Guided remediation" => (RemediationPage, "Review manual checklists and compare follow-up observations."),
             "Settings" => (SettingsPage, "Review application privacy, permissions and version."),
             _ => (OverviewPage, "Review the device and available security features.")
         };
-        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, StartupPage, AssessmentPage, AssistantPage, SettingsPage })
+        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, StartupPage, AssessmentPage, AssistantPage, RemediationPage, SettingsPage })
             pane.Visibility = ReferenceEquals(pane, target) ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
         PageSubtitle.Text = subtitle;
@@ -169,6 +171,7 @@ public partial class MainWindow : Window
         ContentScroll.ScrollToTop();
         if (page == "Security assessment") RenderAssessment();
         if (page == "AI assistant") RefreshAssistantEvidence();
+        if (page == "Guided remediation") RefreshRemediationQueue();
     }
 
     private void RefreshIdentity()
@@ -1092,7 +1095,7 @@ public partial class MainWindow : Window
 
     private void AssessmentFinding_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (AssessmentSelectedDetail is null || AssessmentFindingGrid is null || AssessmentSourceButton is null || AssessmentExplainButton is null) return;
+        if (AssessmentSelectedDetail is null || AssessmentFindingGrid is null || AssessmentSourceButton is null || AssessmentExplainButton is null || AssessmentRemediationButton is null) return;
         ShowAssessmentFinding(AssessmentFindingGrid.SelectedItem as AssessmentFindingDisplayRow);
     }
 
@@ -1104,6 +1107,7 @@ public partial class MainWindow : Window
             AssessmentSelectedDetail.Text = "Evidence and review guidance appear here. No system changes are made.";
             AssessmentSourceButton.IsEnabled = false;
             AssessmentExplainButton.IsEnabled = false;
+            AssessmentRemediationButton.IsEnabled = false;
             return;
         }
         var f = row.Finding;
@@ -1114,6 +1118,7 @@ public partial class MainWindow : Window
             + $"{Environment.NewLine}{Environment.NewLine}Recommended review: {f.Recommendation}";
         AssessmentSourceButton.IsEnabled = true;
         AssessmentExplainButton.IsEnabled = SecurityAssistant.Rule(f.Id) is not null;
+        AssessmentRemediationButton.IsEnabled = GuidedRemediationEngine.GetRecipe(f.Id) is not null;
     }
 
     private void OpenAssessmentSource_Click(object sender, RoutedEventArgs e)
@@ -1406,6 +1411,173 @@ public partial class MainWindow : Window
         _assistantCancellation?.Cancel();
         AssistantCancelButton.IsEnabled = false;
         AssistantStatus.Text = "Cancellation requested…";
+    }
+
+    public sealed record RemediationQueueRow(string Id, string Title, ReviewPriority Priority,
+        bool IsCurrent, string Summary);
+    public sealed record RemediationStepRow(string Status, string Description);
+
+    private void OpenAssessmentRemediation_Click(object sender, RoutedEventArgs e)
+    {
+        if (AssessmentFindingGrid.SelectedItem is not AssessmentFindingDisplayRow row) return;
+        SelectPage("Guided remediation");
+        RefreshRemediationQueue(row.Finding.Id);
+    }
+
+    private void RefreshRemediation_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshRemediationQueue();
+        RemediationStatus.Text = "Current assessment observations refreshed from retained module snapshots. No new provider scan was started.";
+    }
+
+    private void RefreshRemediationQueue(string? requested = null)
+    {
+        if (_closed || RemediationQueue is null) return;
+        string? selected = requested ?? (RemediationQueue.SelectedItem as RemediationQueueRow)?.Id;
+        var assessment = BuildCurrentAssessment();
+        var findings = GuidedRemediationEngine.Candidates(assessment);
+        var current = findings.ToDictionary(f => f.Id, StringComparer.Ordinal);
+        var ids = current.Keys.Concat(_remediation.Plans.Select(p => p.Recipe.RuleId)).Distinct(StringComparer.Ordinal);
+        var rows = new List<RemediationQueueRow>();
+        foreach (string id in ids)
+        {
+            var recipe = GuidedRemediationEngine.GetRecipe(id);
+            if (recipe is null) continue;
+            current.TryGetValue(id, out var finding);
+            var plan = _remediation.Find(id);
+            var priority = finding?.Priority ?? plan!.OriginalPriority;
+            string state = finding is not null ? "Assessment observation" : "Retained session checklist";
+            string progress = plan is null ? "Not approved" :
+                $"{plan.ReviewedSteps}/{recipe.Steps.Count} steps user-reviewed";
+            rows.Add(new(id, recipe.Title, priority, finding is not null,
+                $"{AssessmentPriorityLabel(priority)} · {recipe.Module} · {state} · {progress}"));
+        }
+        rows = rows.OrderBy(r => r.Priority).ThenBy(r => r.Title, StringComparer.Ordinal).ToList();
+        RemediationQueue.ItemsSource = rows;
+        RemediationQueue.SelectedItem = rows.FirstOrDefault(r => r.Id == selected) ?? rows.FirstOrDefault();
+        RemediationCurrentCount.Text = findings.Count.ToString();
+        RemediationApprovedCount.Text = _remediation.Plans.Count.ToString();
+        RemediationReviewedCount.Text = $"{_remediation.Plans.Sum(p => p.ReviewedSteps)} / {_remediation.Plans.Sum(p => p.Recipe.Steps.Count)}";
+        RemediationUpdated.Text = $"{assessment.EvaluatedAt.LocalDateTime:t} · {assessment.UsableModules}/6 usable module snapshots · Session only"
+            + (rows.Count == 0 ? " · No current observations. Refresh source modules first." : "");
+        RenderRemediationSelection();
+    }
+
+    private void RemediationQueue_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        RenderRemediationSelection();
+
+    private void RenderRemediationSelection()
+    {
+        if (RemediationPlanTitle is null || RemediationRecheckTime is null || RemediationQueue is null) return;
+        var row = RemediationQueue.SelectedItem as RemediationQueueRow;
+        var recipe = GuidedRemediationEngine.GetRecipe(row?.Id);
+        var plan = _remediation.Find(row?.Id);
+        RemediationApproveButton.IsEnabled = row?.IsCurrent == true && recipe is not null && plan is null;
+        RemediationMarkButton.IsEnabled = plan is not null && !plan.ChecklistComplete;
+        RemediationResetButton.IsEnabled = plan is not null;
+        RemediationSourceButton.IsEnabled = recipe is not null;
+        RemediationWindowsButton.IsEnabled = recipe?.WindowsSecurityRelevant == true;
+        RemediationRecheckButton.IsEnabled = plan?.ChecklistComplete == true;
+        RemediationProgress.Maximum = Math.Max(1, recipe?.Steps.Count ?? 3);
+        RemediationProgress.Value = plan?.ReviewedSteps ?? 0;
+        if (recipe is null || row is null)
+        {
+            RemediationPlanTitle.Text = "Select an observation";
+            RemediationPlanMeta.Text = "No plan selected.";
+            RemediationCaution.Text = "Refresh the relevant source modules and assessment. A missing finding does not establish safety.";
+            RemediationSteps.ItemsSource = null;
+            RemediationProgressLabel.Text = "No approved checklist.";
+        }
+        else
+        {
+            RemediationPlanTitle.Text = recipe.Title;
+            RemediationPlanMeta.Text = row.Summary + (plan is null ? "" : $" · Approved {plan.ApprovedAt.LocalDateTime:g}");
+            RemediationCaution.Text = recipe.Caution;
+            RemediationSteps.ItemsSource = recipe.Steps.Select((description, index) =>
+                new RemediationStepRow($"Step {index + 1} · " + (plan is not null && index < plan.ReviewedSteps
+                    ? "User reviewed" : plan is null ? "Preview" : index == plan.ReviewedSteps ? "Next review" : "Pending"), description)).ToArray();
+            RemediationProgressLabel.Text = plan is null ? "Approve to begin tracking." :
+                $"{plan.ReviewedSteps}/{recipe.Steps.Count} steps user-reviewed. This does not establish successful remediation.";
+        }
+
+        var recheck = plan?.LastRecheck;
+        RemediationRecheckTitle.Text = recheck is null ? "No follow-up comparison" : RecheckLabel(recheck.Outcome);
+        RemediationRecheckDetail.Text = recheck?.Explanation ?? "A missing observation is not proof of remediation or device safety.";
+        RemediationRecheckTime.Text = recheck is null ? "—" :
+            $"Last comparison {recheck.CheckedAt.LocalDateTime:g} · source snapshot "
+            + (recheck.SourceObservedAt.HasValue ? recheck.SourceObservedAt.Value.LocalDateTime.ToString("g") : "unavailable");
+    }
+
+    private static string RecheckLabel(RecheckOutcome outcome) => outcome switch
+    {
+        RecheckOutcome.ChecklistIncomplete => "Checklist incomplete",
+        RecheckOutcome.NeedsFreshData => "New source snapshot required",
+        RecheckOutcome.InconclusiveCoverage => "Inconclusive · limited coverage",
+        RecheckOutcome.StillObserved => "Observation still reported",
+        RecheckOutcome.DifferentOrUnknownScope => "Inconclusive · scope not comparable",
+        RecheckOutcome.NotObservedInNewSnapshot => "Rule not reported in newer snapshot",
+        _ => "Not assessed"
+    };
+
+    private void RemediationApprove_Click(object sender, RoutedEventArgs e)
+    {
+        if (RemediationQueue.SelectedItem is not RemediationQueueRow row ||
+            GuidedRemediationEngine.GetRecipe(row.Id) is not { } recipe) return;
+        if (MessageBox.Show(this, $"Approve this manual checklist?{Environment.NewLine}{recipe.Title}{Environment.NewLine}{Environment.NewLine}You will review each step yourself. SentinelAI will not execute repair commands, change settings, or remove anything. Progress is kept in memory for this session.",
+                "Approve review checklist", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            RemediationStatus.Text = "Checklist not approved.";
+            return;
+        }
+        var assessment = BuildCurrentAssessment();
+        bool ok = GuidedRemediationEngine.Approve(_remediation, assessment, row.Id, DateTimeOffset.Now, true);
+        RefreshRemediationQueue(row.Id);
+        RemediationStatus.Text = ok ? "Checklist approved. Review the next step yourself before marking it reviewed." :
+            "Observation is no longer available for approval, or a checklist already exists. Refresh the source module.";
+    }
+
+    private void RemediationMark_Click(object sender, RoutedEventArgs e)
+    {
+        if (RemediationQueue.SelectedItem is not RemediationQueueRow row ||
+            _remediation.Find(row.Id) is not { } plan || plan.NextStep is not { } step) return;
+        if (MessageBox.Show(this, $"Mark this step as reviewed by you?{Environment.NewLine}{Environment.NewLine}{step}{Environment.NewLine}{Environment.NewLine}This records your review only, not a successful fix.",
+                "Confirm reviewed step", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            RemediationStatus.Text = "Step left unchanged.";
+            return;
+        }
+        bool ok = _remediation.MarkNext(row.Id, DateTimeOffset.Now);
+        RefreshRemediationQueue(row.Id);
+        RemediationStatus.Text = !ok ? "Progress could not be updated; check the selected plan and system time." :
+            plan.ChecklistComplete ? "Checklist reviewed. Collect a newer snapshot from the original source, then recheck." :
+            "Step marked user-reviewed. Continue with the next step.";
+    }
+
+    private void RemediationSource_Click(object sender, RoutedEventArgs e)
+    {
+        if (RemediationQueue.SelectedItem is RemediationQueueRow row &&
+            GuidedRemediationEngine.GetRecipe(row.Id) is { } recipe)
+            SelectPage(recipe.Module);
+    }
+
+    private void RemediationRecheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (RemediationQueue.SelectedItem is not RemediationQueueRow row) return;
+        var assessment = BuildCurrentAssessment();
+        var result = GuidedRemediationEngine.Recheck(_remediation, row.Id, assessment, DateTimeOffset.Now);
+        RefreshRemediationQueue(row.Id);
+        RemediationStatus.Text = result is null ? "No approved checklist to compare." : "Comparison recorded for this session. Read the outcome below.";
+    }
+
+    private void RemediationReset_Click(object sender, RoutedEventArgs e)
+    {
+        if (RemediationQueue.SelectedItem is not RemediationQueueRow row ||
+            _remediation.Find(row.Id) is null) return;
+        bool confirmed = MessageBox.Show(this, "Reset this session checklist and its recorded comparison? This does not undo or modify any Windows actions.",
+            "Reset review checklist", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        if (!_remediation.Reset(row.Id, confirmed)) return;
+        RefreshRemediationQueue(row.Id);
+        RemediationStatus.Text = "Checklist reset. Approve again if the observation is still available.";
     }
 
     private async Task SampleAsync()
