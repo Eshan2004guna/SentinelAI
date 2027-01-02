@@ -21,6 +21,11 @@ namespace SentinelAI.Desktop;
 public partial class MainWindow : Window
 {
     private const int HistoryLimit = 30;
+    private FileScanReport? _assessmentFile;
+    private DefenderSnapshot? _assessmentDefender;
+    private MonitoringSnapshot? _assessmentHealth;
+    private SecurityAssessment? _assessment;
+    private ReviewPriority? _assessmentFilter;
     private readonly FileInventoryScanner _fileScanner = new();
     private readonly WindowsDefenderReader _defenderReader = new();
     private readonly WindowsStartupReader _startupReader = new();
@@ -113,6 +118,7 @@ public partial class MainWindow : Window
         }
 
         _resetBaselines = true;
+        _assessmentHealth = null;
         _cpuHistory.Clear();
         _memoryHistory.Clear();
         DrawChart(CpuChart, _cpuHistory, Brushes.MediumAquamarine);
@@ -133,11 +139,12 @@ public partial class MainWindow : Window
             "Process explorer" => (ProcessExplorerPage, "Inspect running processes and their local executable files."),
             "Network monitor" => (NetworkPage, "Review local network endpoints and adapter counters."),
             "Startup review" => (StartupPage, "Review startup registrations, scheduled tasks and services."),
+            "Security assessment" => (AssessmentPage, "Prioritize evidence and review assessment coverage."),
             "AI assistant" => (AssistantPage, "Understand evidence and remediation guidance."),
             "Settings" => (SettingsPage, "Review application privacy, permissions and version."),
             _ => (OverviewPage, "Review the device and available security features.")
         };
-        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, StartupPage, AssistantPage, SettingsPage })
+        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, StartupPage, AssessmentPage, AssistantPage, SettingsPage })
             pane.Visibility = ReferenceEquals(pane, target) ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
         PageSubtitle.Text = subtitle;
@@ -149,6 +156,7 @@ public partial class MainWindow : Window
             nav.Foreground = isSelected ? (Brush)FindResource("Accent") : (Brush)FindResource("TextSecondary");
         }
         ContentScroll.ScrollToTop();
+        if (page == "Security assessment") RenderAssessment();
     }
 
     private void RefreshIdentity()
@@ -220,6 +228,7 @@ public partial class MainWindow : Window
 
         var cancellation = new CancellationTokenSource();
         _scanCancellation = cancellation;
+        _assessmentFile = null;
         long generation = ++_scanGeneration;
         SetScanControls(true);
         ScanStatus.Text = "Inventory running";
@@ -286,6 +295,7 @@ public partial class MainWindow : Window
 
     private void RenderScanReport(FileScanReport report)
     {
+        _assessmentFile = report;
         ScanStatus.Text = report.Outcome switch
         {
             FileScanOutcome.Cancelled => "Inventory cancelled · partial results",
@@ -337,6 +347,7 @@ public partial class MainWindow : Window
 
         var cancellation = new CancellationTokenSource();
         _defenderCancellation = cancellation;
+        _assessmentDefender = null;
         RefreshDefenderButton.IsEnabled = false;
         DefenderReadState.Text = "Reading local Defender provider…";
         DefenderOverviewStatus.Text = "Checking…";
@@ -384,6 +395,7 @@ public partial class MainWindow : Window
 
     private void RenderDefender(DefenderSnapshot snapshot)
     {
+        _assessmentDefender = snapshot;
         var status = snapshot.StatusRead ? snapshot.Status : null;
         DefenderAntivirus.Text = EnabledLabel(status?.AntivirusEnabled);
         DefenderRealtime.Text = EnabledLabel(status?.RealTimeProtectionEnabled);
@@ -522,6 +534,7 @@ public partial class MainWindow : Window
         var cancellation = new CancellationTokenSource();
         _explorerCancellation = cancellation;
         SetExplorerBusy(true);
+        _explorerSnapshot = null;
         ExplorerStatus.Text = "Collecting process snapshot…";
         try
         {
@@ -1020,6 +1033,123 @@ public partial class MainWindow : Window
         public string Note => Source.Note ?? (Source.Truncated ? "Row limit reached" : Source.Skipped > 0 ? "Some entries skipped" : "—");
     }
 
+    private void OpenAssessment_Click(object sender, RoutedEventArgs e) => SelectPage("Security assessment");
+
+    private void EvaluateAssessment_Click(object sender, RoutedEventArgs e) => RenderAssessment();
+
+    private void RenderAssessment()
+    {
+        if (_closed || AssessmentFindingGrid is null) return;
+        _assessment = SecurityAssessmentEngine.Evaluate(new AssessmentInput(
+            _assessmentDefender, _assessmentFile, _explorerSnapshot,
+            _networkSnapshot, _startupSnapshot, _assessmentHealth, _paused), DateTimeOffset.Now);
+        AssessmentHeadline.Text = _assessment.Headline;
+        AssessmentHeadline.Foreground = _assessment.UrgentCount > 0 ? Brushes.LightSalmon :
+            _assessment.ReviewCount > 0 ? Brushes.Wheat : (Brush)FindResource("TextPrimary");
+        AssessmentTimestamp.Text = $"Evaluated {_assessment.EvaluatedAt.LocalDateTime:g} · local session snapshots only";
+        AssessmentUrgentCount.Text = _assessment.UrgentCount.ToString("N0");
+        AssessmentReviewCount.Text = _assessment.ReviewCount.ToString("N0");
+        AssessmentContextCount.Text = _assessment.ContextCount.ToString("N0");
+        AssessmentCoverageCount.Text = $"{_assessment.UsableModules}/{_assessment.Coverage.Count}";
+        AssessmentCoverageList.ItemsSource = _assessment.Coverage.Select(c => new AssessmentCoverageDisplayRow(c)).ToArray();
+        ApplyAssessmentFilter();
+    }
+
+    private void CycleAssessmentFilter_Click(object sender, RoutedEventArgs e)
+    {
+        _assessmentFilter = _assessmentFilter switch
+        {
+            null => ReviewPriority.UrgentReview,
+            ReviewPriority.UrgentReview => ReviewPriority.Review,
+            ReviewPriority.Review => ReviewPriority.Context,
+            _ => null
+        };
+        AssessmentFilterButton.Content = "Priority: " + (_assessmentFilter.HasValue
+            ? AssessmentPriorityLabel(_assessmentFilter.Value) : "All");
+        ApplyAssessmentFilter();
+    }
+
+    private void ApplyAssessmentFilter()
+    {
+        if (_assessment is null || AssessmentFindingGrid is null) return;
+        var rows = _assessment.Findings.Where(f => !_assessmentFilter.HasValue || f.Priority == _assessmentFilter)
+            .Select(f => new AssessmentFindingDisplayRow(f)).ToArray();
+        AssessmentFindingGrid.ItemsSource = rows;
+        AssessmentFindingCount.Text = $"{rows.Length:N0} of {_assessment.Findings.Count:N0} observations"
+            + (_assessment.Findings.Count == 0 ? " · review coverage before drawing conclusions" : "");
+        if (AssessmentFindingGrid.SelectedItem is null) ShowAssessmentFinding(null);
+    }
+
+    private void AssessmentFinding_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (AssessmentSelectedDetail is null || AssessmentFindingGrid is null || AssessmentSourceButton is null) return;
+        ShowAssessmentFinding(AssessmentFindingGrid.SelectedItem as AssessmentFindingDisplayRow);
+    }
+
+    private void ShowAssessmentFinding(AssessmentFindingDisplayRow? row)
+    {
+        if (row is null)
+        {
+            AssessmentSelectedTitle.Text = "Select an observation";
+            AssessmentSelectedDetail.Text = "Evidence and review guidance appear here. No system changes are made.";
+            AssessmentSourceButton.IsEnabled = false;
+            return;
+        }
+        var f = row.Finding;
+        AssessmentSelectedTitle.Text = f.Title;
+        AssessmentSelectedDetail.Text = $"{row.Priority} · {row.Kind} · {f.ObservedAt.LocalDateTime:g}"
+            + $"{Environment.NewLine}{Environment.NewLine}Evidence: {f.Evidence}"
+            + $"{Environment.NewLine}{Environment.NewLine}Interpretation: {f.Interpretation}"
+            + $"{Environment.NewLine}{Environment.NewLine}Recommended review: {f.Recommendation}";
+        AssessmentSourceButton.IsEnabled = true;
+    }
+
+    private void OpenAssessmentSource_Click(object sender, RoutedEventArgs e)
+    {
+        if (AssessmentFindingGrid.SelectedItem is AssessmentFindingDisplayRow row)
+            SelectPage(row.Module);
+    }
+
+    private void OpenCoverageSource_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string module }) SelectPage(module);
+    }
+
+    private static string AssessmentPriorityLabel(ReviewPriority priority) => priority switch
+    {
+        ReviewPriority.UrgentReview => "Urgent review",
+        ReviewPriority.Review => "Review",
+        _ => "Context"
+    };
+
+    public sealed record AssessmentFindingDisplayRow(AssessmentFinding Finding)
+    {
+        public string Module => Finding.Module;
+        public string Title => Finding.Title;
+        public string Priority => AssessmentPriorityLabel(Finding.Priority);
+        public string Kind => Finding.Kind switch
+        {
+            EvidenceKind.ProviderReported => "Provider reported",
+            EvidenceKind.HeuristicObservation => "Heuristic observation",
+            _ => "Operational context"
+        };
+    }
+
+    public sealed record AssessmentCoverageDisplayRow(AssessmentCoverageRow Row)
+    {
+        public string Module => Row.Module;
+        public string State => Row.Coverage switch
+        {
+            EvidenceCoverage.Available => "Available within scope",
+            EvidenceCoverage.Limited => "Limited",
+            EvidenceCoverage.Unavailable => "Unavailable",
+            EvidenceCoverage.Stale => "Stale / paused",
+            _ => "No retained snapshot"
+        };
+        public string Timestamp => Row.ObservedAt.HasValue ? $"Observed {Row.ObservedAt.Value.LocalDateTime:g}" : "No observation time";
+        public string Detail => Row.Detail;
+    }
+
     private async Task SampleAsync()
     {
         if (_closed || _paused || _sampling) return;
@@ -1039,6 +1169,7 @@ public partial class MainWindow : Window
             _resetBaselines = true;
             if (!_closed && !_paused && generation == _generation)
             {
+                _assessmentHealth = null;
                 MonitoringStatus.Text = $"Measurement unavailable ({ex.GetType().Name}); retrying. Last values may be stale.";
                 OverviewLive.Text = "A monitoring sample was unavailable.";
             }
@@ -1052,6 +1183,7 @@ public partial class MainWindow : Window
 
     private void RenderSnapshot(MonitoringSnapshot sample)
     {
+        _assessmentHealth = sample;
         MonitoringStatus.Text = "Live · refreshes every 3 seconds";
         HealthTimestamp.Text = $"Last sample: {sample.CapturedAt.LocalDateTime:T}";
         CpuValue.Text = FormatPercent(sample.CpuPercent);
