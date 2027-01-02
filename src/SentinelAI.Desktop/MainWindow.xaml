@@ -129,7 +129,7 @@
                             <Ellipse Fill="#E6B879" Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Local monitoring" FontWeight="SemiBold" FontSize="12"/>
                         </StackPanel>
-                        <TextBlock Text="v0.9.0 · Local-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                        <TextBlock Text="v0.10.0 · Read-only" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                     </StackPanel>
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -170,7 +170,7 @@
                     <Border Grid.Column="1" BorderBrush="#3D4446" BorderThickness="1" Background="#242A2B" CornerRadius="18" Padding="11,7" VerticalAlignment="Center" Margin="12,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Fill="#E6B879" Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="Local-only" FontSize="12" Foreground="#F5CF99" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="Read-only" FontSize="12" Foreground="#F5CF99" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -224,8 +224,8 @@
                             <Border Grid.Column="2" Style="{StaticResource Card}" Margin="6,0,0,0">
                                 <StackPanel>
                                     <TextBlock Text="AI analysis" Style="{StaticResource MutedText}"/>
-                                    <TextBlock Text="Not connected" FontSize="19" FontWeight="SemiBold" Margin="0,12,0,5"/>
-                                    <TextBlock Text="Model integration pending." Style="{StaticResource Caption}"/>
+                                    <TextBlock x:Name="AssistantOverviewState" Text="Offline ready" FontSize="19" FontWeight="SemiBold" Margin="0,12,0,5"/>
+                                    <TextBlock Text="Optional cloud AI · approval required." Style="{StaticResource Caption}"/>
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -1108,6 +1108,8 @@
                                          AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MinHeight="125" MaxHeight="300"/>
                                 <Button x:Name="AssessmentSourceButton" Content="Open source module" IsEnabled="False" Click="OpenAssessmentSource_Click"
                                         Style="{StaticResource SecondaryButton}" Margin="0,10,0,0"/>
+                                <Button x:Name="AssessmentExplainButton" Content="Explain with assistant" IsEnabled="False" Click="ExplainAssessmentFinding_Click"
+                                        Style="{StaticResource ActionButton}" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>
 
@@ -1135,21 +1137,66 @@
                     </StackPanel>
 
                     <StackPanel x:Name="AssistantPage" Visibility="Collapsed">
-                        <Border Style="{StaticResource Card}" Background="#192B33" Padding="25">
+                        <Border Style="{StaticResource Card}" Background="#192D2E" Padding="22">
                             <StackPanel>
                                 <TextBlock Text="Security assistant" FontSize="24" FontWeight="SemiBold"/>
-                                <TextBlock Text="AI model not connected" Foreground="#E6B879" FontWeight="SemiBold" Margin="0,9,0,14"/>
-                                <TextBlock Text="The future assistant will explain evidence from verified security findings and suggest safe, user-approved next steps." Style="{StaticResource MutedText}"/>
-                                <TextBlock Text="English and Sinhala explanations are planned. No files or device information are sent to an AI service in this build." Style="{StaticResource MutedText}" Margin="0,16,0,0"/>
+                                <TextBlock Text="Explain current assessment observations in English or Sinhala. Local explanations work offline; an optional Groq model can answer custom questions after explicit approval." Style="{StaticResource MutedText}" Margin="0,8,0,12"/>
+                                <TextBlock x:Name="AssistantEvidenceState" Text="Refresh available evidence." FontWeight="SemiBold" Foreground="#89DCC5"/>
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button x:Name="AssistantRefreshButton" Content="Refresh evidence" Style="{StaticResource SecondaryButton}" Click="RefreshAssistantEvidence_Click" Margin="0,0,8,6"/>
+                                    <Button Content="Open assessment" Style="{StaticResource SecondaryButton}" Click="OpenAssessment_Click" Margin="0,0,8,6"/>
+                                    <Button Content="Windows Security" Style="{StaticResource SecondaryButton}" Click="OpenWindowsSecurity_Click" Margin="0,0,0,6"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
-                        <TextBlock Text="Planned capabilities" Style="{StaticResource SectionTitle}" Margin="0,22,0,12"/>
+                        <TextBlock Text="Choose evidence and language" Style="{StaticResource SectionTitle}" Margin="0,22,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Explain a finding" FontWeight="SemiBold"/>
-                                <TextBlock Text="Describe evidence, risk and uncertainty in simple language." Style="{StaticResource MutedText}" Margin="0,4,0,17"/>
-                                <TextBlock Text="Review remediation" FontWeight="SemiBold"/>
-                                <TextBlock Text="Recommend approved, reversible steps without giving the model unrestricted system access." Style="{StaticResource MutedText}" Margin="0,4,0,0"/>
+                                <TextBlock Text="Observation" Style="{StaticResource Caption}"/>
+                                <ComboBox x:Name="AssistantScopeBox" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="AssistantOptionChanged" Foreground="#15232D" Background="#E4EDF4" Padding="8,6" Margin="0,5,0,12"/>
+                                <TextBlock Text="Response language" Style="{StaticResource Caption}"/>
+                                <ComboBox x:Name="AssistantLanguageBox" SelectedIndex="0" SelectionChanged="AssistantOptionChanged" Foreground="#15232D" Background="#E4EDF4" Padding="8,6" Margin="0,5,0,12">
+                                    <ComboBoxItem Content="English"/>
+                                    <ComboBoxItem Content="Sinhala — සිංහල"/>
+                                </ComboBox>
+                                <Button x:Name="AssistantLocalButton" Content="Explain locally (offline)" Click="AssistantLocal_Click" Style="{StaticResource ActionButton}"/>
+                                <TextBlock Text="Local explanations are fixed, evidence-based guidance, not a model answer to a custom question." Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="Optional cloud AI · Groq" Style="{StaticResource SectionTitle}" Margin="0,22,0,12"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="API key (session only)" Style="{StaticResource Caption}"/>
+                                <Grid Margin="0,5,0,12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="AssistantApiKey" MaxLength="256" PasswordChanged="AssistantKeyChanged" Padding="10,8" Background="#121B24" Foreground="#ECF2F9" BorderBrush="#293748"/>
+                                    <Button x:Name="AssistantClearKeyButton" Grid.Column="1" Content="Clear key" Style="{StaticResource SecondaryButton}" Click="AssistantClearKey_Click" Margin="8,0,0,0"/>
+                                </Grid>
+                                <TextBlock Text="Groq model" Style="{StaticResource Caption}"/>
+                                <ComboBox x:Name="AssistantModelBox" SelectedIndex="0" SelectionChanged="AssistantOptionChanged" Foreground="#15232D" Background="#E4EDF4" Padding="8,6" Margin="0,5,0,12">
+                                    <ComboBoxItem Content="GPT-OSS 120B"/>
+                                    <ComboBoxItem Content="GPT-OSS 20B"/>
+                                </ComboBox>
+                                <TextBlock Text="Keys are not saved to disk or included in the prompt. Groq account terms, privacy and usage limits apply. Never paste secrets, personal paths, or identifiers into questions." Style="{StaticResource Caption}" Margin="0,0,0,12"/>
+                                <TextBlock Text="Your question" FontWeight="SemiBold"/>
+                                <TextBox x:Name="AssistantQuestion" Text="What should I review first based on the available evidence?" TextChanged="AssistantQuestionChanged" MaxLength="1000" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="82" VerticalScrollBarVisibility="Auto" Padding="10" Background="#121B24" Foreground="#ECF2F9" BorderBrush="#293748" Margin="0,6,0,10"/>
+                                <Button x:Name="AssistantPreviewButton" Content="Preview cloud request" Click="AssistantPreview_Click" Style="{StaticResource SecondaryButton}"/>
+                                <TextBlock Text="Review exact request body before sharing. The automatically included context contains fixed rule IDs, guidance and module coverage only; manually typed question text is included as entered. Previous messages are not sent." Style="{StaticResource Caption}" Margin="0,10,0,6"/>
+                                <TextBox x:Name="AssistantPreview" Text="No request prepared." IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#121B24" Foreground="#CBD9E5" BorderBrush="#293748" Padding="10" Height="180"/>
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button x:Name="AssistantSendButton" Content="Approve and send to Groq" Click="AssistantSend_Click" IsEnabled="False" Style="{StaticResource ActionButton}" Margin="0,0,8,6"/>
+                                    <Button x:Name="AssistantCancelButton" Content="Cancel request" Click="AssistantCancel_Click" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="AssistantStatus" Text="Offline · no cloud request made" Style="{StaticResource MutedText}" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Session conversation" Style="{StaticResource SectionTitle}" Margin="0,22,0,12"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Cloud answers are unverified suggestions. Use the source module and your trusted security provider before acting. Nothing in a response executes commands or changes the computer." Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+                                <TextBox x:Name="AssistantTranscript" Text="No messages yet." IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#121B24" Foreground="#ECF2F9" BorderBrush="#293748" Padding="12" Height="340"/>
+                                <Button x:Name="AssistantClearChatButton" Content="Clear conversation" Click="AssistantClearChat_Click" Style="{StaticResource SecondaryButton}" Margin="0,10,0,0"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -1158,8 +1205,8 @@
                         <TextBlock Text="Privacy and permissions" Style="{StaticResource SectionTitle}"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Local-only operation" FontWeight="SemiBold"/>
-                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Assessment and module snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
+                                <TextBlock Text="Local-first operation" FontWeight="SemiBold"/>
+                                <TextBlock Text="This build reads local performance counters and process names. File inventory reads only explicitly approved local scopes for hashing. Defender records, executable inspection and network endpoint/adapter metadata and startup inventory are queried only on request. Startup arguments are not displayed or retained in the inventory. Assessment and module snapshots stay in memory; no packet payloads are collected. SentinelAI does not upload files. Optional cloud AI sends the explicitly approved request preview to Groq, including the typed question and limited rule and coverage labels. API key and conversation remain in memory for this session; Groq may process approved text under its own terms. Windows certificate-trust checks may use OS-managed certificate infrastructure." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Administrator privileges" FontWeight="SemiBold"/>
                                 <TextBlock Text="Not required for this interface. Do not elevate it just to browse these pages." Style="{StaticResource MutedText}" Margin="0,5,0,17"/>
                                 <TextBlock Text="Background service" FontWeight="SemiBold"/>
@@ -1169,7 +1216,7 @@
                         <TextBlock Text="About SentinelAI" Style="{StaticResource SectionTitle}" Margin="0,24,0,12"/>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="SentinelAI 0.9.0" FontSize="18" FontWeight="SemiBold"/>
+                                <TextBlock Text="SentinelAI 0.10.0" FontSize="18" FontWeight="SemiBold"/>
                                 <TextBlock Text="Local security assessment, Windows monitoring and Defender status · .NET / WPF" Style="{StaticResource MutedText}" Margin="0,6,0,12"/>
                                 <TextBlock Text="Development preview. SentinelAI reads Microsoft Defender information but does not replace or control antivirus protection. Keep your current trusted security software enabled." Style="{StaticResource MutedText}"/>
                             </StackPanel>

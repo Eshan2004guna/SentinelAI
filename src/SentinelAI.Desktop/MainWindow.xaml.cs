@@ -21,6 +21,13 @@ namespace SentinelAI.Desktop;
 public partial class MainWindow : Window
 {
     private const int HistoryLimit = 30;
+    private readonly GroqAssistantClient _assistantClient = new();
+    private readonly List<string> _assistantMessages = new();
+    private CancellationTokenSource? _assistantCancellation;
+    private AssistantRequest? _assistantPrepared;
+    private DateTimeOffset _assistantPreparedAt;
+    private string? _assistantPreparedQuestion;
+    private string? _assistantFallback;
     private FileScanReport? _assessmentFile;
     private DefenderSnapshot? _assessmentDefender;
     private MonitoringSnapshot? _assessmentHealth;
@@ -87,6 +94,10 @@ public partial class MainWindow : Window
         _explorerCancellation?.Cancel();
         _networkCancellation?.Cancel();
         _startupCancellation?.Cancel();
+        _assistantCancellation?.Cancel();
+        _assistantClient.Dispose();
+        AssistantApiKey.Clear();
+        _assistantMessages.Clear();
         if (!_sampling) _shutdown.Dispose();
     }
 
@@ -157,6 +168,7 @@ public partial class MainWindow : Window
         }
         ContentScroll.ScrollToTop();
         if (page == "Security assessment") RenderAssessment();
+        if (page == "AI assistant") RefreshAssistantEvidence();
     }
 
     private void RefreshIdentity()
@@ -1040,9 +1052,7 @@ public partial class MainWindow : Window
     private void RenderAssessment()
     {
         if (_closed || AssessmentFindingGrid is null) return;
-        _assessment = SecurityAssessmentEngine.Evaluate(new AssessmentInput(
-            _assessmentDefender, _assessmentFile, _explorerSnapshot,
-            _networkSnapshot, _startupSnapshot, _assessmentHealth, _paused), DateTimeOffset.Now);
+        _assessment = BuildCurrentAssessment();
         AssessmentHeadline.Text = _assessment.Headline;
         AssessmentHeadline.Foreground = _assessment.UrgentCount > 0 ? Brushes.LightSalmon :
             _assessment.ReviewCount > 0 ? Brushes.Wheat : (Brush)FindResource("TextPrimary");
@@ -1082,7 +1092,7 @@ public partial class MainWindow : Window
 
     private void AssessmentFinding_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (AssessmentSelectedDetail is null || AssessmentFindingGrid is null || AssessmentSourceButton is null) return;
+        if (AssessmentSelectedDetail is null || AssessmentFindingGrid is null || AssessmentSourceButton is null || AssessmentExplainButton is null) return;
         ShowAssessmentFinding(AssessmentFindingGrid.SelectedItem as AssessmentFindingDisplayRow);
     }
 
@@ -1093,6 +1103,7 @@ public partial class MainWindow : Window
             AssessmentSelectedTitle.Text = "Select an observation";
             AssessmentSelectedDetail.Text = "Evidence and review guidance appear here. No system changes are made.";
             AssessmentSourceButton.IsEnabled = false;
+            AssessmentExplainButton.IsEnabled = false;
             return;
         }
         var f = row.Finding;
@@ -1102,6 +1113,7 @@ public partial class MainWindow : Window
             + $"{Environment.NewLine}{Environment.NewLine}Interpretation: {f.Interpretation}"
             + $"{Environment.NewLine}{Environment.NewLine}Recommended review: {f.Recommendation}";
         AssessmentSourceButton.IsEnabled = true;
+        AssessmentExplainButton.IsEnabled = SecurityAssistant.Rule(f.Id) is not null;
     }
 
     private void OpenAssessmentSource_Click(object sender, RoutedEventArgs e)
@@ -1148,6 +1160,252 @@ public partial class MainWindow : Window
         };
         public string Timestamp => Row.ObservedAt.HasValue ? $"Observed {Row.ObservedAt.Value.LocalDateTime:g}" : "No observation time";
         public string Detail => Row.Detail;
+    }
+
+    private SecurityAssessment BuildCurrentAssessment() =>
+        SecurityAssessmentEngine.Evaluate(new AssessmentInput(
+            _assessmentDefender, _assessmentFile, _explorerSnapshot,
+            _networkSnapshot, _startupSnapshot, _assessmentHealth, _paused), DateTimeOffset.Now);
+
+    public sealed record AssistantChoice(string Id, string Label);
+    private AssistantLanguage SelectedAssistantLanguage => AssistantLanguageBox.SelectedIndex == 1
+        ? AssistantLanguage.Sinhala : AssistantLanguage.English;
+    private string SelectedAssistantModel => AssistantModelBox.SelectedIndex == 1
+        ? SecurityAssistant.SmallModel : SecurityAssistant.DefaultModel;
+    private string SelectedAssistantScope => (AssistantScopeBox.SelectedValue as string) ?? SecurityAssistant.Overview;
+
+    private void RefreshAssistantEvidence_Click(object sender, RoutedEventArgs e) =>
+        RefreshAssistantEvidence();
+
+    private void RefreshAssistantEvidence(string? requested = null)
+    {
+        if (_closed || _assistantCancellation is not null || AssistantScopeBox is null) return;
+        string prior = requested ?? SelectedAssistantScope;
+        var assessment = BuildCurrentAssessment();
+        var context = SecurityAssistant.Capture(assessment);
+        var choices = new List<AssistantChoice> { new(SecurityAssistant.Overview, "All assessment observations") };
+        choices.AddRange(context.Findings.Select(f => new AssistantChoice(f.Id,
+            $"{SecurityAssistant.Rule(f.Id)!.Title} · {f.Priority}")));
+        AssistantScopeBox.ItemsSource = choices;
+        AssistantScopeBox.SelectedValue = SecurityAssistant.HasSelection(context, prior) ? prior : SecurityAssistant.Overview;
+        if (AssistantScopeBox.SelectedIndex < 0) AssistantScopeBox.SelectedIndex = 0;
+        int usable = context.Coverage.Count(c => c.State is "Available" or "Limited");
+        AssistantEvidenceState.Text = $"{usable}/6 usable module snapshots · {context.Findings.Count} observations · {assessment.EvaluatedAt.LocalDateTime:t}"
+            + (prior != SelectedAssistantScope ? " · previous observation no longer available" : "");
+        InvalidateAssistantPreview();
+    }
+
+    private void ExplainAssessmentFinding_Click(object sender, RoutedEventArgs e)
+    {
+        if (AssessmentFindingGrid.SelectedItem is not AssessmentFindingDisplayRow row) return;
+        SelectPage("AI assistant");
+        RefreshAssistantEvidence(row.Finding.Id);
+    }
+
+    private void AssistantOptionChanged(object sender, SelectionChangedEventArgs e) => AssistantInputChanged();
+    private void AssistantQuestionChanged(object sender, TextChangedEventArgs e) => AssistantInputChanged();
+    private void AssistantKeyChanged(object sender, RoutedEventArgs e) => AssistantInputChanged();
+
+    private void AssistantInputChanged()
+    {
+        bool hadPreview = _assistantPrepared is not null;
+        InvalidateAssistantPreview();
+        if (hadPreview && AssistantStatus is not null && !_closed)
+            AssistantStatus.Text = "Inputs changed. Prepare a new request before sending.";
+    }
+
+    private void InvalidateAssistantPreview()
+    {
+        _assistantPrepared = null;
+        _assistantPreparedQuestion = null;
+        _assistantFallback = null;
+        if (AssistantPreview is null || AssistantSendButton is null) return;
+        AssistantPreview.Text = "No request prepared. Preview again after changes.";
+        AssistantSendButton.IsEnabled = false;
+    }
+
+    private void AssistantClearKey_Click(object sender, RoutedEventArgs e)
+    {
+        AssistantApiKey.Clear();
+        InvalidateAssistantPreview();
+        AssistantOverviewState.Text = "Offline ready";
+        AssistantStatus.Text = "API key cleared. Local explanations remain available.";
+    }
+
+    private void AssistantClearChat_Click(object sender, RoutedEventArgs e)
+    {
+        if (_assistantCancellation is not null) return;
+        _assistantMessages.Clear();
+        AssistantTranscript.Text = "No messages yet.";
+        InvalidateAssistantPreview();
+        AssistantStatus.Text = "Conversation cleared. No cloud request made.";
+    }
+
+    private void AppendAssistantMessage(string header, string message)
+    {
+        _assistantMessages.Add($"{header}{Environment.NewLine}{message}");
+        while (_assistantMessages.Count > 16) _assistantMessages.RemoveAt(0);
+        AssistantTranscript.Text = string.Join(Environment.NewLine + Environment.NewLine, _assistantMessages);
+        AssistantTranscript.ScrollToEnd();
+    }
+
+    private bool TryCurrentAssistantSelection(out SecurityAssessment assessment, out AssistantContext context)
+    {
+        string prior = SelectedAssistantScope;
+        assessment = BuildCurrentAssessment();
+        context = SecurityAssistant.Capture(assessment);
+        if (SecurityAssistant.HasSelection(context, prior))
+        {
+            // The actual evaluation is current even when the user has left the page open.
+            int usable = context.Coverage.Count(c => c.State is "Available" or "Limited");
+            AssistantEvidenceState.Text = $"{usable}/6 usable module snapshots · {context.Findings.Count} observations · {assessment.EvaluatedAt.LocalDateTime:t}";
+            return true;
+        }
+        RefreshAssistantEvidence();
+        AssistantStatus.Text = "That observation is no longer present in current evidence. Select again.";
+        return false;
+    }
+
+    private void AssistantLocal_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _assistantCancellation is not null) return;
+        if (!TryCurrentAssistantSelection(out _, out var context)) return;
+        InvalidateAssistantPreview();
+        AppendAssistantMessage("LOCAL · rule-based explanation",
+            SecurityAssistant.ExplainLocal(context, SelectedAssistantScope, SelectedAssistantLanguage));
+        AssistantStatus.Text = "Local explanation generated. No cloud request made.";
+    }
+
+    private void AssistantPreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _assistantCancellation is not null) return;
+        InvalidateAssistantPreview();
+        if (!TryCurrentAssistantSelection(out var assessment, out var context)) return;
+        string question = AssistantQuestion.Text.Trim();
+        string key = AssistantApiKey.Password;
+        if (key.Length > 0 && question.Contains(key, StringComparison.Ordinal))
+        {
+            AssistantStatus.Text = "Remove the API key from the question. Keys must not appear in prompts.";
+            return;
+        }
+        try
+        {
+            _assistantPrepared = SecurityAssistant.Prepare(assessment, SelectedAssistantScope, question,
+                SelectedAssistantLanguage, SelectedAssistantModel);
+            _assistantPreparedAt = DateTimeOffset.UtcNow;
+            _assistantPreparedQuestion = question;
+            _assistantFallback = SecurityAssistant.ExplainLocal(context, SelectedAssistantScope, SelectedAssistantLanguage);
+            AssistantPreview.Text = _assistantPrepared.Payload;
+            AssistantPreview.ScrollToHome();
+            AssistantSendButton.IsEnabled = true;
+            AssistantStatus.Text = "Preview ready. No data has been sent. Review and approve within two minutes.";
+        }
+        catch (ArgumentException)
+        {
+            AssistantStatus.Text = "Enter a question (1–1000 characters) and select available evidence.";
+        }
+    }
+
+    private void SetAssistantBusy(bool busy)
+    {
+        AssistantRefreshButton.IsEnabled = AssistantLocalButton.IsEnabled = AssistantPreviewButton.IsEnabled =
+            AssistantQuestion.IsEnabled = AssistantScopeBox.IsEnabled = AssistantLanguageBox.IsEnabled =
+            AssistantModelBox.IsEnabled = AssistantApiKey.IsEnabled = AssistantClearKeyButton.IsEnabled =
+            AssistantClearChatButton.IsEnabled = !busy;
+        AssistantCancelButton.IsEnabled = busy;
+        AssistantSendButton.IsEnabled = !busy && _assistantPrepared is not null;
+    }
+
+    private async void AssistantSend_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _assistantCancellation is not null || _assistantPrepared is null) return;
+        var request = _assistantPrepared;
+        string apiKey = AssistantApiKey.Password;
+        if (!GroqAssistantClient.ValidCredential(apiKey))
+        {
+            AssistantStatus.Text = "Enter a valid Groq API key in the masked key field, then preview again.";
+            return;
+        }
+        TimeSpan age = DateTimeOffset.UtcNow - _assistantPreparedAt;
+        if (age < TimeSpan.Zero || age > TimeSpan.FromMinutes(2))
+        {
+            InvalidateAssistantPreview();
+            AssistantStatus.Text = "Preview expired. Prepare a fresh request.";
+            return;
+        }
+        if (request.Payload.Contains(apiKey, StringComparison.Ordinal))
+        {
+            InvalidateAssistantPreview();
+            AssistantStatus.Text = "Remove the key from the prompt and prepare a fresh request.";
+            return;
+        }
+        if (MessageBox.Show(this, "Send the exact displayed request to api.groq.com over HTTPS? Your typed question and the summarized observations leave this device. Groq account limits and data handling terms apply. The API key is sent only as an authorization header. No files or automatic actions are included.",
+                "Approve cloud AI request", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            AssistantStatus.Text = "Request not approved. No data sent.";
+            return;
+        }
+        age = DateTimeOffset.UtcNow - _assistantPreparedAt;
+        if (age < TimeSpan.Zero || age > TimeSpan.FromMinutes(2))
+        {
+            InvalidateAssistantPreview();
+            AssistantStatus.Text = "Preview expired during confirmation. Prepare a fresh request.";
+            return;
+        }
+        // Single use of the approved text; a retry requires another preview and confirmation.
+        string question = _assistantPreparedQuestion ?? "";
+        string fallback = _assistantFallback ?? "";
+        var cancellation = new CancellationTokenSource();
+        _assistantCancellation = cancellation;
+        SetAssistantBusy(true);
+        AssistantStatus.Text = "Sending approved request…";
+        AppendAssistantMessage("YOU · submitted question", question);
+        try
+        {
+            var reply = await _assistantClient.SendAsync(request, apiKey, true, cancellation.Token);
+            if (_closed) return;
+            if (reply.Status == AssistantReplyStatus.Success && reply.Answer is not null)
+            {
+                AppendAssistantMessage("GROQ AI · unverified suggestions", reply.Answer);
+                AssistantOverviewState.Text = "Cloud reply received";
+                AssistantStatus.Text = "Cloud reply received. Verify guidance with the source module before acting.";
+            }
+            else
+            {
+                AssistantStatus.Text = reply.Status switch
+                {
+                    AssistantReplyStatus.Cancelled => "Request cancelled. Already transmitted text cannot be recalled.",
+                    AssistantReplyStatus.TimedOut => "Cloud request timed out.",
+                    AssistantReplyStatus.Unauthorized => "Groq rejected the key or account access.",
+                    AssistantReplyStatus.RateLimited => "Groq usage limit reached.",
+                    AssistantReplyStatus.InvalidRequest => "Request or model unavailable for this account.",
+                    AssistantReplyStatus.InvalidResponse => "Provider returned no usable final answer.",
+                    _ => "Cloud AI unavailable."
+                };
+                if (reply.Status != AssistantReplyStatus.Cancelled && fallback.Length > 0)
+                {
+                    AppendAssistantMessage("LOCAL FALLBACK · not a cloud response", fallback);
+                    AssistantStatus.Text += " A local explanation is shown instead.";
+                }
+            }
+        }
+        finally
+        {
+            _assistantCancellation = null;
+            cancellation.Dispose();
+            if (!_closed)
+            {
+                InvalidateAssistantPreview();
+                SetAssistantBusy(false);
+            }
+        }
+    }
+
+    private void AssistantCancel_Click(object sender, RoutedEventArgs e)
+    {
+        _assistantCancellation?.Cancel();
+        AssistantCancelButton.IsEnabled = false;
+        AssistantStatus.Text = "Cancellation requested…";
     }
 
     private async Task SampleAsync()
