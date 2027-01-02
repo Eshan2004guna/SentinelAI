@@ -21,6 +21,10 @@ namespace SentinelAI.Desktop;
 public partial class MainWindow : Window
 {
     private const int HistoryLimit = 30;
+    private IReadOnlyList<HistoryEntry> _historyRecords = Array.Empty<HistoryEntry>();
+    private int _historyInvalid;
+    private bool _historyLoaded;
+    private bool _historyBusy;
     private readonly RemediationSession _remediation = new();
     private readonly GroqAssistantClient _assistantClient = new();
     private readonly List<string> _assistantMessages = new();
@@ -154,10 +158,11 @@ public partial class MainWindow : Window
             "Security assessment" => (AssessmentPage, "Prioritize evidence and review assessment coverage."),
             "AI assistant" => (AssistantPage, "Understand evidence and remediation guidance."),
             "Guided remediation" => (RemediationPage, "Review manual checklists and compare follow-up observations."),
+            "Reports and history" => (HistoryPage, "Save local security summaries, inspect history and export reports."),
             "Settings" => (SettingsPage, "Review application privacy, permissions and version."),
             _ => (OverviewPage, "Review the device and available security features.")
         };
-        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, StartupPage, AssessmentPage, AssistantPage, RemediationPage, SettingsPage })
+        foreach (var pane in new[] { OverviewPage, ScanPage, ThreatPage, HealthPage, ProcessExplorerPage, NetworkPage, StartupPage, AssessmentPage, AssistantPage, RemediationPage, HistoryPage, SettingsPage })
             pane.Visibility = ReferenceEquals(pane, target) ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
         PageSubtitle.Text = subtitle;
@@ -172,6 +177,7 @@ public partial class MainWindow : Window
         if (page == "Security assessment") RenderAssessment();
         if (page == "AI assistant") RefreshAssistantEvidence();
         if (page == "Guided remediation") RefreshRemediationQueue();
+        if (page == "Reports and history") EnterHistoryPage();
     }
 
     private void RefreshIdentity()
@@ -311,6 +317,7 @@ public partial class MainWindow : Window
     private void RenderScanReport(FileScanReport report)
     {
         _assessmentFile = report;
+        if (HistoryPage.Visibility == Visibility.Visible) SetHistoryControls();
         ScanStatus.Text = report.Outcome switch
         {
             FileScanOutcome.Cancelled => "Inventory cancelled · partial results",
@@ -1578,6 +1585,271 @@ public partial class MainWindow : Window
         if (!_remediation.Reset(row.Id, confirmed)) return;
         RefreshRemediationQueue(row.Id);
         RemediationStatus.Text = "Checklist reset. Approve again if the observation is still available.";
+    }
+
+    public sealed record HistoryDisplayRow(HistoryEntry Entry)
+    {
+        public string Label => $"{HistoryReportFormatter.Category(Entry.Kind)} · {Entry.SavedAt.LocalDateTime:g}";
+        public string Summary => HistoryReportFormatter.Summary(Entry);
+    }
+    public sealed record HistoryTrendRow(string When, int Total, string Detail);
+    public sealed record HistoryPlanChoice(string Id, string Label);
+
+    private void RefreshHistoryPlans()
+    {
+        string? previous = HistoryPlanBox.SelectedValue as string;
+        var plans = _remediation.Plans.Select(p => new HistoryPlanChoice(p.Recipe.RuleId,
+            $"{p.Recipe.Title} · {p.ReviewedSteps}/{p.Recipe.Steps.Count} reviewed")).ToArray();
+        HistoryPlanBox.ItemsSource = plans;
+        if (plans.Any(p => p.Id == previous)) HistoryPlanBox.SelectedValue = previous;
+        else HistoryPlanBox.SelectedIndex = plans.Length > 0 ? 0 : -1;
+        SetHistoryControls();
+    }
+
+    private async void EnterHistoryPage()
+    {
+        if (_closed || _historyBusy) return;
+        RefreshHistoryPlans();
+        await OperateHistoryAsync(store => store.Read(), "Loading saved summaries…", "History loaded.");
+    }
+
+    private async void HistoryRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (_historyBusy) return;
+        RefreshHistoryPlans();
+        await OperateHistoryAsync(store => store.Read(), "Reloading…", "History reloaded.");
+    }
+
+    private void SetHistoryControls()
+    {
+        if (_closed || HistoryClearButton is null || HistorySavePlanButton is null) return;
+        bool ready = !_historyBusy;
+        HistorySaveAssessmentButton.IsEnabled = ready;
+        HistorySaveInventoryButton.IsEnabled = ready && _assessmentFile is not null;
+        HistoryRefreshButton.IsEnabled = ready;
+        HistoryPlanBox.IsEnabled = ready;
+        HistorySavePlanButton.IsEnabled = ready && _remediation.Plans.Count > 0;
+        HistoryFilterBox.IsEnabled = ready;
+        HistoryList.IsEnabled = ready;
+        HistoryCsvButton.IsEnabled = HistoryHtmlButton.IsEnabled = ready && _historyLoaded && VisibleHistory().Count > 0;
+        HistoryDeleteButton.IsEnabled = ready && _historyLoaded && HistoryList.SelectedItem is HistoryDisplayRow;
+        HistoryClearButton.IsEnabled = ready && _historyLoaded && (_historyRecords.Count > 0 || _historyInvalid > 0);
+    }
+
+    private async Task OperateHistoryAsync(Func<SqliteHistoryStore, HistoryReadResult> operation,
+        string pending, string success)
+    {
+        if (_closed || _historyBusy) return;
+        _historyBusy = true;
+        SetHistoryControls();
+        HistoryStatus.Text = pending;
+        try
+        {
+            var read = await Task.Run(() => operation(new SqliteHistoryStore(SqliteHistoryStore.DefaultPath)));
+            if (_closed) return;
+            _historyRecords = read.Records;
+            _historyInvalid = read.InvalidRows;
+            _historyLoaded = true;
+            RenderHistory();
+            HistoryStatus.Text = success + $" {read.Records.Count}/{HistorySchema.MaxRecords} retained summary records." +
+                (read.InvalidRows > 0 ? $" {read.InvalidRows} invalid rows were excluded." : "");
+        }
+        catch (Exception ex)
+        {
+            if (!_closed)
+            {
+                _historyLoaded = false;
+                _historyRecords = Array.Empty<HistoryEntry>();
+                _historyInvalid = 0;
+                RenderHistory();
+                HistoryStatus.Text = $"History operation could not be completed ({ex.GetType().Name}). Reload to check the current database before retrying.";
+            }
+        }
+        finally
+        {
+            _historyBusy = false;
+            if (!_closed) SetHistoryControls();
+        }
+    }
+
+    private async Task SaveHistoryAsync(HistoryEntry entry)
+    {
+        if (_closed || _historyBusy) return;
+        string preview = $"{HistoryReportFormatter.Category(entry.Kind)}{Environment.NewLine}{HistoryReportFormatter.Summary(entry)}"
+            + $"{Environment.NewLine}{HistoryReportFormatter.Detail(entry)}{Environment.NewLine}{Environment.NewLine}"
+            + "Save this reduced summary to the local SQLite database? It will persist across app restarts. The oldest entry may be removed at the 250-record limit. No raw files or AI text are included.";
+        if (MessageBox.Show(this, preview, "Approve saved summary",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            HistoryStatus.Text = "Summary not saved.";
+            return;
+        }
+        entry = entry with { SavedAt = DateTimeOffset.Now };
+        await OperateHistoryAsync(store => { store.Save(entry); return store.Read(); }, "Saving approved summary…", "Summary saved.");
+    }
+
+    private async void HistorySaveAssessment_Click(object sender, RoutedEventArgs e)
+    {
+        if (_historyBusy || _closed) return;
+        try
+        {
+            var assessment = BuildCurrentAssessment();
+            await SaveHistoryAsync(HistorySummaryFactory.FromAssessment(assessment, DateTimeOffset.Now));
+        }
+        catch (ArgumentException) { HistoryStatus.Text = "A valid summary could not be created. Refresh the source modules and check the system clock."; }
+    }
+
+    private async void HistorySaveInventory_Click(object sender, RoutedEventArgs e)
+    {
+        if (_historyBusy || _closed) return;
+        if (_assessmentFile is not { } report)
+        {
+            HistoryStatus.Text = "No retained inventory. Complete an approved inventory in Scan center first.";
+            return;
+        }
+        try { await SaveHistoryAsync(HistorySummaryFactory.FromInventory(report, DateTimeOffset.Now)); }
+        catch (ArgumentException) { HistoryStatus.Text = "The inventory summary is invalid or the system clock changed."; }
+    }
+
+    private async void HistorySavePlan_Click(object sender, RoutedEventArgs e)
+    {
+        if (_historyBusy || _closed) return;
+        if (HistoryPlanBox.SelectedValue is not string id || _remediation.Find(id) is not { } plan)
+        {
+            HistoryStatus.Text = "Approve a review checklist in Guided remediation first.";
+            return;
+        }
+        try { await SaveHistoryAsync(HistorySummaryFactory.FromRemediation(plan, DateTimeOffset.Now)); }
+        catch (ArgumentException) { HistoryStatus.Text = "The checklist summary is invalid or the system clock changed."; }
+    }
+
+    private IReadOnlyList<HistoryEntry> VisibleHistory()
+    {
+        if (!_historyLoaded) return Array.Empty<HistoryEntry>();
+        HistoryKind? kind = HistoryFilterBox?.SelectedIndex switch
+        {
+            1 => HistoryKind.Assessment,
+            2 => HistoryKind.FileInventory,
+            3 => HistoryKind.Remediation,
+            _ => null
+        };
+        return _historyRecords.Where(r => !kind.HasValue || r.Kind == kind.Value).ToArray();
+    }
+
+    private void RenderHistory()
+    {
+        if (HistoryList is null || HistoryTrendEmpty is null) return;
+        HistoryAssessmentCount.Text = _historyLoaded ? _historyRecords.Count(r => r.Kind == HistoryKind.Assessment).ToString() : "—";
+        HistoryInventoryCount.Text = _historyLoaded ? _historyRecords.Count(r => r.Kind == HistoryKind.FileInventory).ToString() : "—";
+        HistoryRemediationCount.Text = _historyLoaded ? _historyRecords.Count(r => r.Kind == HistoryKind.Remediation).ToString() : "—";
+        var trends = _historyRecords.Where(r => r.Assessment is not null).Take(8).Reverse().Select(r =>
+        {
+            var a = r.Assessment!;
+            return new HistoryTrendRow(r.SavedAt.LocalDateTime.ToString("g"), a.Findings.Count,
+                $"Urgent {a.Urgent} · Review {a.Review} · Context {a.Context} · Usable sources {a.Usable}/6");
+        }).ToArray();
+        HistoryTrendList.ItemsSource = trends;
+        HistoryTrendEmpty.Visibility = trends.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RenderHistoryFilter();
+    }
+
+    private void HistoryFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (HistoryList is null || HistoryListCaption is null || HistoryDetailTitle is null) return;
+        RenderHistoryFilter();
+    }
+
+    private void RenderHistoryFilter()
+    {
+        Guid? selected = (HistoryList.SelectedItem as HistoryDisplayRow)?.Entry.Id;
+        var rows = VisibleHistory().Select(r => new HistoryDisplayRow(r)).ToArray();
+        HistoryList.ItemsSource = rows;
+        HistoryList.SelectedItem = rows.FirstOrDefault(r => r.Entry.Id == selected) ?? rows.FirstOrDefault();
+        HistoryListCaption.Text = _historyLoaded ? $"Showing {rows.Length} of {_historyRecords.Count} valid summaries · newest saved first" : "No database contents loaded.";
+        RenderHistoryDetail();
+        SetHistoryControls();
+    }
+
+    private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) => RenderHistoryDetail();
+
+    private void RenderHistoryDetail()
+    {
+        if (HistoryDetailTitle is null || HistoryDetail is null || HistoryDeleteButton is null) return;
+        if (HistoryList.SelectedItem is HistoryDisplayRow row)
+        {
+            HistoryDetailTitle.Text = row.Label;
+            HistoryDetail.Text = $"Saved: {row.Entry.SavedAt.LocalDateTime:g}{Environment.NewLine}"
+                + $"Observation: {row.Entry.ObservedAt.LocalDateTime:g}{Environment.NewLine}{row.Summary}{Environment.NewLine}"
+                + HistoryReportFormatter.Detail(row.Entry) + Environment.NewLine + Environment.NewLine + HistoryReportFormatter.Disclaimer;
+        }
+        else
+        {
+            HistoryDetailTitle.Text = "Select a saved summary";
+            HistoryDetail.Text = "No saved record selected.";
+        }
+        SetHistoryControls();
+    }
+
+    private async void HistoryDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (_historyBusy || HistoryList.SelectedItem is not HistoryDisplayRow row) return;
+        if (MessageBox.Show(this, "Remove the selected saved summary from the local database? Exported copies are not deleted.",
+                "Remove saved summary", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await OperateHistoryAsync(store => { store.Remove(row.Entry.Id); return store.Read(); },
+            "Removing selected summary…", "Database refreshed after removal.");
+    }
+
+    private async void HistoryClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (_historyBusy || !_historyLoaded) return;
+        if (MessageBox.Show(this, "Clear ALL saved summary records from the local database? This cannot be undone in SentinelAI. Exports and backups remain. This does not clear Windows Security history, files, or current session evidence.",
+                "Clear saved history", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await OperateHistoryAsync(store => { store.Clear(); return store.Read(); }, "Clearing saved summaries…", "Local history cleared.");
+    }
+
+    private async void HistoryCsv_Click(object sender, RoutedEventArgs e) => await ExportHistoryAsync(false);
+    private async void HistoryHtml_Click(object sender, RoutedEventArgs e) => await ExportHistoryAsync(true);
+
+    private async Task ExportHistoryAsync(bool html)
+    {
+        if (_closed || _historyBusy || !_historyLoaded) return;
+        var records = VisibleHistory().ToArray();
+        if (records.Length == 0) return;
+        var dialog = new SaveFileDialog
+        {
+            FileName = $"SentinelAI-history-{DateTime.Now:yyyyMMdd-HHmmss}",
+            Filter = html ? "HTML report (*.html)|*.html" : "CSV report (*.csv)|*.csv",
+            DefaultExt = html ? ".html" : ".csv",
+            AddExtension = true, OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        // Prevent accidentally overwriting the SQLite store or exporting in an unrelated format.
+        string expected = html ? ".html" : ".csv";
+        if (!string.Equals(FilePath.GetExtension(dialog.FileName), expected, StringComparison.OrdinalIgnoreCase))
+        {
+            HistoryStatus.Text = "Choose the report's specified extension.";
+            return;
+        }
+        string destination = dialog.FileName;
+        _historyBusy = true;
+        SetHistoryControls();
+        HistoryStatus.Text = $"Exporting {records.Length} filtered summaries…";
+        try
+        {
+            await Task.Run(() => File.WriteAllText(destination,
+                html ? HistoryReportFormatter.Html(records) : HistoryReportFormatter.Csv(records),
+                new System.Text.UTF8Encoding(!html)));
+            if (!_closed) HistoryStatus.Text = $"Exported {records.Length} filtered summary records. Review the saved file before sharing.";
+        }
+        catch (Exception ex)
+        {
+            if (!_closed) HistoryStatus.Text = $"Export failed ({ex.GetType().Name}). Check file location and access.";
+        }
+        finally
+        {
+            _historyBusy = false;
+            if (!_closed) SetHistoryControls();
+        }
     }
 
     private async Task SampleAsync()
