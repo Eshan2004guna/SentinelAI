@@ -1,0 +1,21 @@
+SentinelAI 0.14.0 - Windows installable preview
+
+SentinelAI helps you inspect local security observations, Microsoft Defender
+status and device performance. It can explain available evidence and guide
+you through manual next steps. It does not replace antivirus software,
+guarantee malware detection, or automatically repair your computer.
+
+Install only for your current Windows user. The installer does not request
+administrator elevation. Close any running SentinelAI window or tray session
+before setup or uninstall. The bundled .NET runtime is included for win-x64.
+
+No services, drivers, scheduled tasks or automatic startup are installed.
+Optional background monitoring is disabled at each app launch. Optional cloud
+AI requires a separate in-app request and approval; setup sends no AI data.
+
+The app and installer are unsigned development-preview builds unless separately
+signed by their publisher. Verify their origin and published SHA-256 checksum
+before running. Do not disable Windows security controls.
+
+Uninstall removes installed program files and shortcuts. It keeps saved
+security summaries in %LOCALAPPDATA%\SentinelAI and any exports you made.

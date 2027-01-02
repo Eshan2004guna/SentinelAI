@@ -20,6 +20,12 @@ namespace SentinelAI.Desktop;
 
 public partial class MainWindow : Window
 {
+    // Kept rooted until process exit so Setup can politely request that all
+    // running SentinelAI windows (including tray-hidden ones) are closed.
+    // This is a lifetime marker, not a single-instance lock.
+    private static readonly Mutex InstallerLifetimeMarker =
+        new(false, "SentinelAI.Desktop.Running.1D29193F-9A92-4CDD-9F13-BE67CB095230");
+
     private const int HistoryLimit = 30;
     private IReadOnlyList<HistoryEntry> _historyRecords = Array.Empty<HistoryEntry>();
     private int _historyInvalid;
@@ -71,6 +77,7 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        GC.KeepAlive(InstallerLifetimeMarker);
         InitializeComponent();
         SelectPage("Overview");
         RefreshIdentity();
